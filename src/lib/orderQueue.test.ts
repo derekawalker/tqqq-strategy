@@ -46,6 +46,13 @@ describe("submitOrderQueue", () => {
     expect(errors).toEqual(["BUY 11: Not enough cash"]);
   });
 
+  it("reports progress as each item is answered, refused ones included", async () => {
+    api((_m, body) => (body.shares === 11 ? { error: "No" } : null));
+    const seen: number[] = [];
+    await submitOrderQueue([cancel("A", "1")], [place("A", 11), place("A", 12)], (sent) => seen.push(sent));
+    expect(seen).toEqual([1, 2, 3]);
+  });
+
   it("warns to check open orders when the connection drops", async () => {
     vi.stubGlobal("fetch", async () => { throw new Error("offline"); });
     const { done, errors } = await submitOrderQueue([], [place("A")]);

@@ -3,13 +3,18 @@
 import { Paper, Text, Stack, Box, Group } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { useRouter } from "next/navigation";
+import { useApp } from "@/lib/context/AppContext";
+import { createMask, fmtMoney } from "@/lib/format";
+import { nextTradePrices } from "@/lib/levels";
 import { useLevels } from "@/lib/hooks/useLevels";
 import { useAccountColor } from "@/lib/hooks/useAccountColor";
 import { useCardBg } from "@/lib/hooks/useCardBg";
 import { CARD_RADIUS, CARD_LABEL_STYLE } from "@/lib/cardStyles";
 
 export function CurrentLevelCard() {
+  const mask = createMask(useApp().privacyMode);
   const levelsSummary = useLevels();
+  const { sellPrice, buyPrice } = nextTradePrices(levelsSummary);
   const color = useAccountColor("teal");
   const bg = useCardBg(color);
   const router = useRouter();
@@ -21,7 +26,13 @@ export function CurrentLevelCard() {
       <Paper p="md" radius={CARD_RADIUS} onClick={() => router.push("/levels")} style={{ background: bg, cursor: "pointer", height: "100%" }}>
         <Stack align="center" gap={8}>
           <Text c="dimmed" tt="uppercase" fw={600} style={CARD_LABEL_STYLE}>Current Level</Text>
-          <Text size="sm" c="dimmed">—</Text>
+          <Text size="sm" c="dimmed">{levelsSummary ? "No levels owned" : "—"}</Text>
+          <Text size="xs" c="dimmed" ta="center">
+            {[
+              buyPrice != null && `Next buy ${mask(fmtMoney(buyPrice))}`,
+              sellPrice != null && `Next sell ${mask(fmtMoney(sellPrice))}`,
+            ].filter(Boolean).join(" · ")}
+          </Text>
         </Stack>
       </Paper>
     );
@@ -45,7 +56,6 @@ export function CurrentLevelCard() {
             const size = Math.max(8, Math.round(36 - curve * 28));
             const opacity = Math.max(0.12, 1 - t * t * 0.88);
             const fontSize = Math.max(7, size * 0.46);
-            const translateY = 0;
             const gapRight = idx < end ? Math.max(0, Math.round(7 * (1 - t * t))) : 0;
             return (
               <Box
@@ -60,7 +70,6 @@ export function CurrentLevelCard() {
                   flexShrink: 0,
                   marginRight: gapRight,
                   opacity,
-                  transform: `translateY(${translateY}px)`,
                   background: isCurrent ? `var(--mantine-color-${color}-6)` : "transparent",
                   border: `2px solid ${isCurrent ? `var(--mantine-color-${color}-6)` : "var(--mantine-color-dark-4)"}`,
                   transition: "all 0.15s ease",
@@ -78,6 +87,12 @@ export function CurrentLevelCard() {
             );
           })}
         </Group>
+        <Text size="xs" c="dimmed" ta="center">
+          {[
+            buyPrice != null && `Next buy ${mask(fmtMoney(buyPrice))}`,
+            sellPrice != null && `Next sell ${mask(fmtMoney(sellPrice))}`,
+          ].filter(Boolean).join(" · ")}
+        </Text>
       </Stack>
     </Paper>
   );

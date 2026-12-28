@@ -38,19 +38,20 @@ export function AccountValueCard() {
     );
   }
 
-  const total = balance?.totalValue ?? 0;
+  const totalLabel = mask(`$${fmt(balance?.totalValue ?? 0, 0)}`);
 
   return (
     <Paper p="md" radius={CARD_RADIUS} style={{ background: bg, height: "100%" }}>
-      <Stack gap="md" h="100%">
+      <Stack gap="md" h="100%" style={{ containerType: "inline-size" }}>
         {/* Title + total */}
         <Group justify="space-between" align="flex-start">
           <Text c="dimmed" tt="uppercase" fw={600} ta="center" w="100%" style={CARD_LABEL_STYLE}>Account Value</Text>
         </Group>
         <AnimatedNumber
-          value={mask(`$${fmt(total, 0)}`)}
+          value={totalLabel}
           className={outfit.className}
-          style={{ fontSize: "4rem", fontWeight: 700, lineHeight: 1, color: "white", width: "100%" }}
+          // Longer totals shrink to fit the card's width
+          style={{ fontSize: `min(4rem, ${165 / totalLabel.length}cqi)`, fontWeight: 700, lineHeight: 1, color: "white", width: "100%" }}
         />
 
         <ValueBreakdown balance={balance} barHeight={20} mask={mask} />

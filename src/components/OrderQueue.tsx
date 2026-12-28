@@ -28,6 +28,8 @@ export function OrderQueue({
   onClear,
   onSubmit,
   submitting = false,
+  sent = 0,
+  buyingPower = null,
   disabled = false,
   failures = [],
 }: {
@@ -35,6 +37,9 @@ export function OrderQueue({
   onClear: () => void;
   onSubmit: () => void;
   submitting?: boolean;
+  /** How many the broker has answered so far, while submitting. */
+  sent?: number;
+  buyingPower?: number | null;
   /** Submitting is off, e.g. while the orders on screen may be out of date. */
   disabled?: boolean;
   failures?: string[];
@@ -48,6 +53,18 @@ export function OrderQueue({
 
   const cancels = items.filter((i) => i.type === "cancel").length;
   const places = items.filter((i) => i.type === "place").length;
+  const buyCost = (type: QueueItem["type"]) =>
+    items.filter((i) => i.type === type && i.side === "BUY").reduce((s, i) => s + i.shares * i.price, 0);
+  const placeCost = buyCost("place");
+  // Cancelled buys give back the cash they were holding
+  const available = buyingPower === null ? null : buyingPower + buyCost("cancel");
+  const tooMuch = available !== null && placeCost > available;
+  const costLine = placeCost > 0 && (
+    <Text size="xs" c={tooMuch ? "red.4" : "dimmed"}>
+      Buys total {mask(`$${fmt(placeCost)}`)}
+      {available !== null && ` of ${mask(`$${fmt(available)}`)} available${tooMuch ? ". The broker may reject some" : ""}`}
+    </Text>
+  );
   const confirmMsg =
     cancels > 0 && places > 0
       ? `Submit ${cancels} cancellation${cancels !== 1 ? "s" : ""} and ${places} new order${places !== 1 ? "s" : ""}?`
@@ -73,7 +90,7 @@ export function OrderQueue({
               Queued Orders ({items.length})
               <Text span c="dimmed" fw={400}> · Limit · GTC · Ext Overnight</Text>
             </Text>
-            <Button variant="subtle" color="gray" size="compact-xs" onClick={onClear}>Clear All</Button>
+            <Button variant="subtle" color="gray" size="compact-xs" disabled={submitting} onClick={onClear}>Clear All</Button>
           </Group>
 
           <ScrollArea.Autosize mah={isMobile ? 150 : 220}>
@@ -102,7 +119,7 @@ export function OrderQueue({
                     <Table.Td ta="right">{mask(fmt(it.shares, 0))}</Table.Td>
                     <Table.Td ta="right">{mask(`$${fmt(it.price)}`)}</Table.Td>
                     <Table.Td ta="right">
-                      <ActionIcon size="xs" color={it.type === "cancel" ? "red" : "teal"} variant="subtle" onClick={it.onRemove}>
+                      <ActionIcon size="xs" color={it.type === "cancel" ? "red" : "teal"} variant="subtle" disabled={submitting} onClick={it.onRemove}>
                         <IconTrash size={13} />
                       </ActionIcon>
                     </Table.Td>
@@ -118,7 +135,8 @@ export function OrderQueue({
             </Alert>
           )}
 
-          <Group justify="flex-end">
+          <Group justify="space-between" wrap="nowrap">
+            <div>{submitting ? <Text size="xs" c="dimmed">Sent {sent} of {items.length}…</Text> : costLine}</div>
             <Button size="xs" loading={submitting} disabled={disabled} onClick={() => setConfirm(true)}>Submit Queue</Button>
           </Group>
         </Stack>
@@ -127,6 +145,7 @@ export function OrderQueue({
       <Modal opened={confirm} onClose={() => setConfirm(false)} title="Submit Queue" size="sm">
         <Stack gap="md">
           <Text size="sm">{confirmMsg}</Text>
+          {costLine}
           <Group justify="flex-end">
             <Button variant="subtle" color="gray" onClick={() => setConfirm(false)}>Cancel</Button>
             <Button disabled={disabled} onClick={() => { setConfirm(false); onSubmit(); }}>Submit</Button>

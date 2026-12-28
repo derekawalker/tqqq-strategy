@@ -11,6 +11,7 @@ import {
   Select,
   Stack,
   Menu,
+  Modal,
 } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import {
@@ -103,10 +104,20 @@ export default function AppHeader({ onRefresh, onSettingsOpen }: AppHeaderProps)
       ? "Schwab connected — click to disconnect"
       : "Schwab disconnected — click to connect";
 
-  const handleSchwabClick = async () => {
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  const [disconnecting, setDisconnecting] = useState(false);
+
+  const disconnectSchwab = async () => {
+    setDisconnecting(true);
+    await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+    await checkSchwabAuth();
+    setDisconnecting(false);
+    setConfirmDisconnect(false);
+  };
+
+  const handleSchwabClick = () => {
     if (schwabConnected) {
-      await fetch("/api/auth/logout", { method: "POST" });
-      await checkSchwabAuth();
+      setConfirmDisconnect(true);
     } else {
       router.push("/api/auth/login");
     }
@@ -126,6 +137,17 @@ export default function AppHeader({ onRefresh, onSettingsOpen }: AppHeaderProps)
 
   const actionIcons = (
     <Group gap={4} wrap="nowrap">
+      <Modal opened={confirmDisconnect} onClose={() => setConfirmDisconnect(false)} title="Disconnect Schwab?" centered size="sm">
+        <Stack gap="md">
+          <Text size="sm">
+            Your Schwab accounts will stop updating, and you&apos;ll have to sign in at Schwab again to reconnect.
+          </Text>
+          <Group justify="flex-end" gap="xs">
+            <Button size="xs" variant="subtle" color="gray" onClick={() => setConfirmDisconnect(false)}>Cancel</Button>
+            <Button size="xs" color="red" loading={disconnecting} onClick={disconnectSchwab}>Disconnect</Button>
+          </Group>
+        </Stack>
+      </Modal>
       <Tooltip label={schwabLabel}>
         <ActionIcon
           {...aiProps}

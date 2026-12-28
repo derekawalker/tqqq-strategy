@@ -1,3 +1,4 @@
+import { getCached, setCached } from "@/lib/ttlCache";
 import { schwabFetch } from "./client";
 
 /** Schwab's chains endpoint groups strikes under "date:daysToExpiration" keys. */
@@ -7,56 +8,45 @@ interface ExpDateMap {
   };
 }
 
-interface ChainsResponse {
-  callExpDateMap?: ExpDateMap;
-  putExpDateMap?: ExpDateMap;
+export interface ListedStrikes {
+  strikes: number[];
+  /** The expiry they're listed for, YYYY-MM-DD. Null when the chain is empty. */
+  expiry: string | null;
 }
 
-/** Listed strikes for the expiration closest to `targetDte`, or [] if unavailable. */
-export async function getListedStrikes(symbol: string, targetDte: number): Promise<number[]> {
-  const p = new URLSearchParams({
-    symbol,
-    contractType: "ALL",
-    strikeCount: "40",
-    range: "ALL",
-  });
-  const res = await schwabFetch(`/marketdata/v1/chains?${p.toString()}`);
-  if (!res.ok) {
-    throw new Error(`chains ${res.status}: ${(await res.text()).slice(0, 200)}`);
+const CHAIN_TTL_MS = 10 * 60_000;
+
+/** Listed put strikes for the expiration closest to `targetDte`. */
+export async function getListedPutStrikes(symbol: string, targetDte: number): Promise<ListedStrikes> {
+  const cacheKey = `put-chain:${symbol}`;
+  let chain = getCached<ExpDateMap>(cacheKey, CHAIN_TTL_MS);
+  if (!chain) {
+    const p = new URLSearchParams({
+      symbol,
+      contractType: "PUT",
+      strikeCount: "40",
+      range: "ALL",
+    });
+    const res = await schwabFetch(`/marketdata/v1/chains?${p.toString()}`);
+    if (!res.ok) {
+      throw new Error(`chains ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    }
+    chain = ((await res.json()) as { putExpDateMap?: ExpDateMap }).putExpDateMap ?? {};
+    if (Object.keys(chain).length > 0) setCached(cacheKey, chain);
   }
-  const data: ChainsResponse = await res.json();
-  return strikesNearestExpiry(data, targetDte);
+  return strikesNearestExpiry(chain, targetDte);
 }
 
-/** Pure — pick the expiry closest to targetDte and return its sorted, deduped strikes. */
-export function strikesNearestExpiry(data: ChainsResponse, targetDte: number): number[] {
-  const dateKeys = new Set([
-    ...Object.keys(data.callExpDateMap ?? {}),
-    ...Object.keys(data.putExpDateMap ?? {}),
-  ]);
-  if (dateKeys.size === 0) return [];
-
-  let bestKey: string | null = null;
-  let bestDiff = Infinity;
-  for (const key of dateKeys) {
-    const dte = Number(key.split(":")[1]);
-    if (!Number.isFinite(dte)) continue;
-    const diff = Math.abs(dte - targetDte);
-    if (diff < bestDiff) {
-      bestDiff = diff;
-      bestKey = key;
-    }
+/** Pure — pick the expiry closest to targetDte and return its sorted strikes. */
+export function strikesNearestExpiry(chain: ExpDateMap, targetDte: number): ListedStrikes {
+  let best: { key: string; diff: number } | null = null;
+  for (const key of Object.keys(chain)) {
+    const diff = Math.abs(Number(key.split(":")[1]) - targetDte);
+    if (Number.isFinite(diff) && (!best || diff < best.diff)) best = { key, diff };
   }
-  if (bestKey === null) return [];
-
-  const strikes = new Set<number>();
-  for (const map of [data.callExpDateMap?.[bestKey], data.putExpDateMap?.[bestKey]]) {
-    for (const strike of Object.keys(map ?? {})) {
-      const n = Number(strike);
-      if (Number.isFinite(n)) strikes.add(n);
-    }
-  }
-  return [...strikes].sort((a, b) => a - b);
+  if (!best) return { strikes: [], expiry: null };
+  const strikes = Object.keys(chain[best.key]).map(Number).filter(Number.isFinite);
+  return { strikes: strikes.sort((a, b) => a - b), expiry: best.key.split(":")[0] };
 }
 
 /**

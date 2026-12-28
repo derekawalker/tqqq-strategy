@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, useMemo } from "react";
-import { useMediaQuery } from "@mantine/hooks";
-import { Paper, Stack, Text, Group, Box, Skeleton, SegmentedControl, Center } from "@mantine/core";
+import { useMemo } from "react";
+import { useLocalStorage, useMediaQuery } from "@mantine/hooks";
+import { Paper, Stack, Text, Group, Box, Skeleton, SegmentedControl, Center, Button } from "@mantine/core";
 import {
   ResponsiveContainer, ComposedChart, Line, XAxis, YAxis,
   CartesianGrid, Tooltip, ReferenceLine, ReferenceDot, Customized,
@@ -12,7 +12,8 @@ import { createMask } from "@/lib/format";
 import { useLevels } from "@/lib/hooks/useLevels";
 import { useChartCandles } from "@/lib/hooks/useChartCandles";
 import { fmtTime, fmtDateTime } from "@/lib/format";
-import type { Candle } from "@/app/api/chart/route";
+import { nextTradePrices } from "@/lib/levels";
+import type { Candle } from "@/lib/chartCandles";
 
 function PriceTag({ viewBox, value, color, position }: {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -41,30 +42,29 @@ function LegendDash({ color }: { color: string }) {
   return <Box style={{ width: 20, height: 2, borderTop: `2px dashed ${color}`, display: "inline-block" }} />;
 }
 
+type Range = "1d" | "1w" | "1m";
+
+const fmtDay = (ts: number) =>
+  new Date(ts).toLocaleDateString("en-US", { month: "numeric", day: "numeric" });
+
 export default function ChartPage() {
-  const { quote, privacyMode } = useApp();
+  const { quote, privacyMode, tickQuoteRefresh } = useApp();
   const mask = createMask(privacyMode);
   const levelsSummary = useLevels();
   const isMobile = useMediaQuery("(max-width: 768px)");
 
-  const [range, setRange] = useState<"1d" | "1w" | "1m">(() => {
-    if (typeof window === "undefined") return "1w";
-    return (localStorage.getItem("chart-range") as "1d" | "1w" | "1m") ?? "1w";
+  // Read after the first paint, so the server's markup and the browser's agree
+  const [range, setRange] = useLocalStorage<Range>({
+    key: "chart-range",
+    defaultValue: "1w",
+    serialize: (v) => v,
+    deserialize: (v) => (v === "1d" || v === "1m" ? v : "1w"),
   });
 
-  const handleRangeChange = (v: string) => {
-    const r = v as "1d" | "1w" | "1m";
-    setRange(r);
-    localStorage.setItem("chart-range", r);
-  };
+  const { candles: displayCandles, loading, failed } = useChartCandles(range);
 
-  const { candles: displayCandles, loading } = useChartCandles(range);
-
-  const levels = levelsSummary?.levels ?? [];
   const currentLevel = levelsSummary?.currentLevel ?? -1;
-  const currentSellPrice = currentLevel >= 0 ? levels[currentLevel]?.sellPrice ?? null : null;
-  const nextBuyPrice = currentLevel >= 0 && currentLevel + 1 < levels.length
-    ? levels[currentLevel + 1]?.buyPrice ?? null : null;
+  const { sellPrice: currentSellPrice, buyPrice: nextBuyPrice } = nextTradePrices(levelsSummary);
   const currentPrice = quote.loading ? null : quote.price;
 
   const { highPoint, lowPoint } = useMemo(() => {
@@ -104,10 +104,6 @@ export default function ChartPage() {
     return [min - pad, max + pad];
   }, [displayCandles, currentPrice, currentSellPrice, nextBuyPrice]);
 
-  if (loading) {
-    return <Skeleton height={460} radius="md" />;
-  }
-
   const lineColor = "url(#tqqqLineGradient)";
   const currentColor = "rgba(255,255,255,0.6)";
   const currentLevelColor = "var(--mantine-color-lime-6)";
@@ -120,16 +116,21 @@ export default function ChartPage() {
         <SegmentedControl
           size="xs"
           value={range}
-          onChange={handleRangeChange}
+          onChange={(v) => setRange(v as Range)}
           data={[{ label: "1D", value: "1d" }, { label: "1W", value: "1w" }, { label: "1M", value: "1m" }]}
         />
       </Group>
       <Paper p={isMobile ? "xs" : "md"}>
         <Text fw={600} size="sm" c="dimmed" ta="center" mb="md">TQQQ — {{ "1d": "1 Day (5 min)", "1w": "1 Week (30 min)", "1m": "1 Month (daily)" }[range]}</Text>
 
-        {displayCandles.length === 0 ? (
+        {loading ? (
+          <Skeleton height={isMobile ? 320 : 400} radius="md" />
+        ) : displayCandles.length === 0 ? (
           <Center h={isMobile ? 320 : 400}>
-            <Text size="sm" c="dimmed">Markets closed — no data for this range</Text>
+            <Stack align="center" gap="xs">
+              <Text size="sm" c="dimmed">{failed ? "Couldn't load the chart." : "No price data for this range."}</Text>
+              {failed && <Button size="xs" variant="light" color="gray" onClick={() => tickQuoteRefresh()}>Try again</Button>}
+            </Stack>
           </Center>
         ) : <ResponsiveContainer width="100%" height={isMobile ? 320 : 400}>
           <ComposedChart data={displayCandles} margin={{ top: 20, right: isMobile ? 48 : 60, left: isMobile ? 0 : 10, bottom: 0 }}>
@@ -139,7 +140,7 @@ export default function ChartPage() {
               type="number"
               scale="time"
               domain={["dataMin", "dataMax"]}
-              tickFormatter={fmtTime}
+              tickFormatter={range === "1m" ? fmtDay : fmtTime}
               tick={{ fontSize: 11, fill: "var(--mantine-color-gray-5)" }}
               tickLine={false}
             />
@@ -157,7 +158,7 @@ export default function ChartPage() {
                 const d = payload[0].payload as Candle;
                 return (
                   <Paper p="xs" withBorder>
-                    <Text size="xs" c="dimmed">{fmtDateTime(d.time)}</Text>
+                    <Text size="xs" c="dimmed">{range === "1m" ? fmtDay(d.time) : fmtDateTime(d.time)}</Text>
                     <Text size="sm" fw={700}>${d.close.toFixed(2)}</Text>
                   </Paper>
                 );
@@ -189,7 +190,7 @@ export default function ChartPage() {
               isAnimationActive={false}
             />
 
-            {/* Current level buy price */}
+            {/* Current level sell price */}
             {currentSellPrice && (
               <ReferenceLine y={currentSellPrice} stroke={currentLevelColor} strokeDasharray="5 3" strokeWidth={1.5}
                 label={{ value: mask(`$${currentSellPrice.toFixed(2)}`), position: "right", fill: currentLevelColor, fontSize: 11 }} />
@@ -221,6 +222,9 @@ export default function ChartPage() {
           </ComposedChart>
         </ResponsiveContainer>}
 
+        {failed && displayCandles.length > 0 && (
+          <Text size="xs" c="orange.4" ta="center" mt="xs">Couldn&apos;t update the chart, so this may be out of date.</Text>
+        )}
         <Group gap="xl" mt="sm" justify="center">
           {currentPrice && <Group gap={6}><LegendDash color={currentColor} /><Text size="xs" c="dimmed">Current</Text></Group>}
           {currentSellPrice && <Group gap={6}><LegendDash color={currentLevelColor} /><Text size="xs" c="dimmed">L{currentLevel} Sell</Text></Group>}

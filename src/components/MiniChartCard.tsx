@@ -10,7 +10,8 @@ import { useAccountColor } from "@/lib/hooks/useAccountColor";
 import { useChartCandles } from "@/lib/hooks/useChartCandles";
 import { useCardBg } from "@/lib/hooks/useCardBg";
 import { CARD_RADIUS } from "@/lib/cardStyles";
-import type { Candle } from "@/app/api/chart/route";
+import { nextTradePrices } from "@/lib/levels";
+import type { Candle } from "@/lib/chartCandles";
 
 function CenterLabel({ viewBox, value, color, bg }: {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -37,7 +38,7 @@ export function MiniChartCard({ bottomFlush = false, height = 140 }: { bottomFlu
   const router = useRouter();
   const levelsSummary = useLevels();
   const color = useAccountColor("dark");
-  const { candles, loading } = useChartCandles("1d");
+  const { candles, loading, failed } = useChartCandles("1d");
   const bg = useCardBg(color);
   const radius = bottomFlush ? `${CARD_RADIUS} ${CARD_RADIUS} 0 0` : CARD_RADIUS;
 
@@ -53,18 +54,14 @@ export function MiniChartCard({ bottomFlush = false, height = 140 }: { bottomFlu
     return (
       <Paper p={0} radius={0} onClick={() => router.push("/chart")} style={{ overflow: "hidden", background: bg, cursor: "pointer", height: "100%", borderRadius: radius }}>
         <Center h={height}>
-          <Text size="sm" c="dimmed">Markets closed</Text>
+          <Text size="sm" c="dimmed">{failed ? "Couldn't load the chart" : "No price data"}</Text>
         </Center>
       </Paper>
     );
   }
 
   const prices = candles.map((c) => c.close);
-  const currentLevel = levelsSummary?.currentLevel ?? -1;
-  const levels = levelsSummary?.levels ?? [];
-  const currentSellPrice = currentLevel >= 0 ? levels[currentLevel]?.sellPrice ?? null : null;
-  const nextBuyPrice = currentLevel >= 0 && currentLevel + 1 < levels.length
-    ? levels[currentLevel + 1]?.buyPrice ?? null : null;
+  const { sellPrice: currentSellPrice, buyPrice: nextBuyPrice } = nextTradePrices(levelsSummary);
   const currentPrice = quote.loading ? null : quote.price;
 
   const allPrices = [...prices];

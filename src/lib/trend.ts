@@ -48,3 +48,21 @@ export function computeTrend(closes: number[], window = 6): number {
   const allDown = w.every((c, i) => i === 0 || c < w[i - 1]);
   return allUp ? 1 : allDown ? -1 : 0;
 }
+
+/** First and last index of each calendar week, from days of the week (0=Sun…6=Sat) in date order. */
+export function weekSpans(daysOfWeek: number[]): { start: number; end: number }[] {
+  const spans: { start: number; end: number }[] = [];
+  // Sunday closes a week: a live price then sits after Friday's bar, not in a week of its own
+  const days = daysOfWeek.map((d) => d || 7);
+  days.forEach((day, i) => {
+    // An earlier (or the same) weekday than the bar before means a new week, even with Monday a holiday
+    if (i === 0 || day <= days[i - 1]) spans.push({ start: i, end: i });
+    else spans[spans.length - 1].end = i;
+  });
+  return spans;
+}
+
+/** Price change over each week, first close to last. */
+export function weeklyMoves(closes: number[], daysOfWeek: number[]): number[] {
+  return weekSpans(daysOfWeek).map(({ start, end }) => closes[end] - closes[start]);
+}

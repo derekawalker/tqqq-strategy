@@ -44,7 +44,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "TQQQ Strategy",
-  description: "Schwab account holdings tracker",
+  description: "TQQQ ladder tracker for Schwab and tastytrade accounts",
   appleWebApp: {
     capable: true,
     // Not "black-translucent": iOS 26 standalone draws that from screen y=0 but still subtracts the

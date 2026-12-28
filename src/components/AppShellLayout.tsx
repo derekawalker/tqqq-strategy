@@ -12,11 +12,14 @@ import { SideNav, BottomNav } from "@/components/AppNav";
 import { useApp } from "@/lib/context/AppContext";
 import { useLevels } from "@/lib/hooks/useLevels";
 import { countOrdersByLevel, duplicateOrderKeys, expectedShares } from "@/lib/levels";
+import { loginPath } from "@/lib/nextPath";
 import { clearBrokerCache } from "@/lib/brokerCache";
 import { usePendingBuyCost } from "@/lib/hooks/usePendingBuyCost";
 import { useCSPCollateral } from "@/lib/hooks/useCSPCollateral";
 
 const NAVBAR_WIDTH = 180;
+// The trend is built from daily closes, so it needn't be refetched with every 45s quote
+const TREND_REFRESH_MS = 5 * 60_000;
 
 function AppShellInner({ children }: { children: ReactNode }) {
   const { activeAccount, setQuote, refreshTick, quoteTick, tickRefresh, tickQuoteRefresh, setLastRefreshed, tqqqShares, setAlerts, workingOrders, optionPositions, quote, balances } = useApp();
@@ -110,6 +113,7 @@ function AppShellInner({ children }: { children: ReactNode }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [balances, activeAccount?.accountNumber, cspCollateral, pendingBuyCost]);
 
+  const trendAt = useRef({ time: 0, refreshTick });
   useEffect(() => {
     let cancelled = false;
     async function load() {
@@ -119,13 +123,14 @@ function AppShellInner({ children }: { children: ReactNode }) {
           // heartbeat, so send the user to log in rather than show stale data.
           if (r.status === 401) {
             clearBrokerCache();
-            window.location.assign("/login");
+            window.location.assign(loginPath(window.location.pathname + window.location.search));
             return null;
           }
           return r.json();
         })
         .catch(() => null);
-      const trendPromise = fetch("/api/trend").then((r) => r.json()).catch(() => null);
+      const trendDue = trendAt.current.refreshTick !== refreshTick || Date.now() - trendAt.current.time >= TREND_REFRESH_MS;
+      const trendPromise = trendDue ? fetch("/api/trend").then((r) => r.json()).catch(() => null) : null;
 
       // Set price immediately when quote resolves — don't wait for trend.
       // Keep the previous trend in place (refetched below) so silent polls don't flicker it to 0.
@@ -139,8 +144,10 @@ function AppShellInner({ children }: { children: ReactNode }) {
 
       // Update trend when it arrives (already in-flight)
       const trendData = await trendPromise;
-      if (!cancelled && trendData?.trend != null)
-        setQuote((q) => ({ ...q, trend: trendData.trend, closes30: trendData.closes30 ?? [], dates30: trendData.dates30 ?? [], daysOfWeek30: trendData.daysOfWeek30 ?? [] }));
+      if (!cancelled && trendData?.closes30) {
+        trendAt.current = { time: Date.now(), refreshTick };
+        setQuote((q) => ({ ...q, trend: trendData.trend, closes30: trendData.closes30, dates30: trendData.dates30 ?? [], daysOfWeek30: trendData.daysOfWeek30 ?? [] }));
+      }
     }
     load();
     return () => { cancelled = true; };

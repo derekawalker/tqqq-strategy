@@ -1,27 +1,18 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect } from "react";
 import { useApp } from "@/lib/context/AppContext";
-import type { Candle } from "@/app/api/chart/route";
+import type { Candle } from "@/lib/chartCandles";
 
-const candleCache: Record<string, { tick: number; data: Candle[] }> = {};
+type Range = "1d" | "1w" | "1m";
+
+const candleCache: Partial<Record<Range, { tick: number; data: Candle[] }>> = {};
 
 /**
- * Fetches and caches TQQQ candles for the given range.
- * Returns { candles, loading }. Data persists across remounts via module-level cache.
+ * TQQQ candles for a range, refetched on each quote refresh. The last candles stay up while a
+ * refetch runs or after one fails, so `loading` is only true before the first answer.
  */
-export function useChartCandles(range: "1d" | "1w" | "1m") {
+export function useChartCandles(range: Range) {
   const { quoteTick } = useApp();
-  const [fetchedData, setFetchedData] = useState<{ range: string; tick: number; data: Candle[] } | null>(null);
-
-  const candles = useMemo((): Candle[] => {
-    const c = candleCache[range];
-    if (c?.tick === quoteTick) return c.data;
-    if (fetchedData?.range === range && fetchedData?.tick === quoteTick) return fetchedData.data;
-    return [];
-  }, [range, quoteTick, fetchedData]);
-
-  const loading = candles.length === 0 &&
-    candleCache[range]?.tick !== quoteTick &&
-    !(fetchedData?.range === range && fetchedData?.tick === quoteTick);
+  const [result, setResult] = useState<{ range: Range; data: Candle[] | null; failed: boolean } | null>(null);
 
   useEffect(() => {
     if (candleCache[range]?.tick === quoteTick) return;
@@ -29,14 +20,17 @@ export function useChartCandles(range: "1d" | "1w" | "1m") {
     fetch(`/api/chart?range=${range}`)
       .then((r) => r.json())
       .then((data) => {
-        if (!cancelled && Array.isArray(data)) {
-          candleCache[range] = { tick: quoteTick, data };
-          setFetchedData({ range, tick: quoteTick, data });
-        }
+        if (!Array.isArray(data)) throw new Error("No candles");
+        candleCache[range] = { tick: quoteTick, data };
+        if (!cancelled) setResult({ range, data, failed: false });
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) setResult({ range, data: candleCache[range]?.data ?? null, failed: true });
+      });
     return () => { cancelled = true; };
   }, [quoteTick, range]);
 
-  return { candles, loading };
+  const current = result?.range === range ? result : null;
+  const candles = current?.data ?? candleCache[range]?.data ?? null;
+  return { candles: candles ?? [], loading: candles === null && !current?.failed, failed: current?.failed ?? false };
 }

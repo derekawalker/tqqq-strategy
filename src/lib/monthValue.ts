@@ -29,20 +29,11 @@ export interface MonthValue {
  */
 const TRANSFER_JUMP = 0.4;
 
-/** Split one month's change in account value into earned, moved and price. Null without two snapshots. */
-export function monthValue(
-  series: AccountSeriesPoint[], // oldest first
-  month: string, // YYYY-MM
-  income: DatedAmount[],
+/** Money moved in or out across a run of snapshots (oldest first): what the broker recorded, plus jumps too big to be prices. */
+export function moneyMoved(
+  points: AccountSeriesPoint[],
   transfers: DatedAmount[],
-): MonthValue | null {
-  const inMonth = series.filter((p) => p.date.slice(0, 7) === month);
-  const before = series.filter((p) => p.date.slice(0, 7) < month).at(-1);
-  const points = before ? [before, ...inMonth] : inMonth;
-  const from = points[0];
-  const to = points.at(-1);
-  if (inMonth.length === 0 || !from || !to || from === to) return null;
-
+): { moved: number; movedEstimated: boolean } {
   let moved = 0;
   let movedEstimated = false;
   for (let i = 1; i < points.length; i++) {
@@ -57,6 +48,24 @@ export function monthValue(
       movedEstimated = true;
     }
   }
+  return { moved, movedEstimated };
+}
+
+/** Split one month's change in account value into earned, moved and price. Null without two snapshots. */
+export function monthValue(
+  series: AccountSeriesPoint[], // oldest first
+  month: string, // YYYY-MM
+  income: DatedAmount[],
+  transfers: DatedAmount[],
+): MonthValue | null {
+  const inMonth = series.filter((p) => p.date.slice(0, 7) === month);
+  const before = series.filter((p) => p.date.slice(0, 7) < month).at(-1);
+  const points = before ? [before, ...inMonth] : inMonth;
+  const from = points[0];
+  const to = points.at(-1);
+  if (inMonth.length === 0 || !from || !to || from === to) return null;
+
+  const { moved, movedEstimated } = moneyMoved(points, transfers);
 
   const earned = income
     .filter((e) => e.date.slice(0, 7) === month && (before || e.date > from.date))

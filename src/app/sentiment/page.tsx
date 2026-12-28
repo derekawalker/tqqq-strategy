@@ -54,8 +54,8 @@ import {
   SIGNAL_SPECS,
   SCORE_MIN,
   SCORE_MAX,
-  CALM_MIN,
-  ELEVATED_MIN,
+  CONFIDENT_MIN,
+  CAUTIOUS_MIN,
   CONFIRM_DAYS,
   regimeHint,
   type PendingRegime,
@@ -154,8 +154,8 @@ const fmtNum = (v: number | null, dec = 1) =>
 const fmtScore = (v: number) => (v > 0 ? `+${v}` : `${v}`);
 
 function regimeColor(r: Regime): string {
-  if (r === "Calm") return "teal";
-  if (r === "Elevated") return "yellow";
+  if (r === "Confident") return "teal";
+  if (r === "Cautious") return "yellow";
   return "red";
 }
 
@@ -178,9 +178,9 @@ function isStale(asOf: string): boolean {
 }
 
 function RegimeIcon({ regime }: { regime: Regime }) {
-  if (regime === "Calm")
+  if (regime === "Confident")
     return <IconShieldCheck size={28} color="var(--mantine-color-teal-4)" />;
-  if (regime === "Elevated")
+  if (regime === "Cautious")
     return (
       <IconShieldExclamation size={28} color="var(--mantine-color-yellow-4)" />
     );
@@ -305,25 +305,25 @@ export default function SentimentPage() {
   // back to the full range whenever the `data` prop changes identity, so this
   // must not be rebuilt per mode or switching tabs would drop the zoom. Only
   // the series rendered below decide what's drawn and what the axes scale to.
-  // QQQ / SMAs are normalised to the first day of the year (start = 100).
+  // QQQ / SMAs are % change from QQQ's first close; the tooltip adds the prices.
   const chartData = useMemo((): Record<string, unknown>[] => {
     if (!data) return [];
     const first = data.history[0]?.qqq ?? 1;
+    const change = (v: number | null) => (v != null ? Math.round((v / first - 1) * 1000) / 10 : null);
     return data.history.map((h) => ({
       date: h.date,
       Score: h.score,
       RSI: h.rsi,
       VIX: h.vix,
-      QQQ: Math.round((h.qqq / first) * 1000) / 10,
-      "50 SMA":
-        h.sma50 != null ? Math.round((h.sma50 / first) * 1000) / 10 : null,
-      "200 SMA":
-        h.sma200 != null ? Math.round((h.sma200 / first) * 1000) / 10 : null,
+      QQQ: change(h.qqq),
+      "50 SMA": change(h.sma50),
+      "200 SMA": change(h.sma200),
+      prices: { QQQ: h.qqq, "50 SMA": h.sma50, "200 SMA": h.sma200 },
     }));
   }, [data]);
 
-  // Contiguous Calm / High stretches, shaded behind every chart mode.
-  // Elevated stays unshaded so the extremes stand out. Built from the visible
+  // Contiguous Confident / Fearful stretches, shaded behind every chart mode.
+  // Cautious stays unshaded so the extremes stand out. Built from the visible
   // slice so a zoomed band stops at the edge of the window.
   const regimeBands = useMemo(() => {
     const bands: { x1: string; x2: string; regime: Regime }[] = [];
@@ -333,7 +333,7 @@ export default function SentimentPage() {
       if (last && last.regime === h.regime) last.x2 = h.date;
       else bands.push({ x1: h.date, x2: h.date, regime: h.regime });
     }
-    return bands.filter((b) => b.regime !== "Elevated");
+    return bands.filter((b) => b.regime !== "Cautious");
   }, [visibleHistory]);
 
   // Month + year reads fine across a year; a zoomed window needs the day.
@@ -399,7 +399,7 @@ export default function SentimentPage() {
             Sentiment
           </Text>
           <Text size="sm" c="dimmed">
-            How big the coming swings are likely to be · as of the{" "}
+            The market&apos;s mood, and how big its swings usually are · as of the{" "}
             {fmtDate(data.asOf)} close
           </Text>
         </Box>
@@ -452,7 +452,7 @@ export default function SentimentPage() {
                 {regime}
               </Badge>
               <Text size="xs" c="dimmed" mt={2}>
-                Score: {fmtScore(score)} / +{SCORE_MAX} (higher is calmer) · held{" "}
+                Score: {fmtScore(score)} / +{SCORE_MAX} (higher is more confident) · held{" "}
                 {data.daysInRegime}d
               </Text>
               <Text size="xs" c="dimmed">
@@ -514,7 +514,7 @@ export default function SentimentPage() {
           >
             <Table.Thead>
               <Table.Tr>
-                <Table.Th>Swings</Table.Th>
+                <Table.Th>Mood</Table.Th>
                 <Table.Th ta="right">Typical day</Table.Th>
                 <Table.Th ta="right">Worst dip</Table.Th>
                 <Table.Th ta="right">Return</Table.Th>
@@ -570,6 +570,11 @@ export default function SentimentPage() {
                 ? `${fmtDate(visibleHistory[0].date)} – ${fmtDate(visibleHistory[visibleHistory.length - 1].date)}`
                 : "1-Year Chart"}
             </Text>
+            {chartMode === "price" && data.history.length > 0 && (
+              <Text size="xs" c="dimmed">
+                · change since {fmtDate(data.history[0].date)}
+              </Text>
+            )}
             {zoomed ? (
               <Button
                 size="compact-xs"
@@ -663,7 +668,7 @@ export default function SentimentPage() {
                 width={chartMode === "price" ? 52 : 40}
                 tickFormatter={(v) =>
                   chartMode === "price"
-                    ? `${v.toFixed(0)}%`
+                    ? `${v > 0 ? "+" : ""}${v.toFixed(0)}%`
                     : String(v.toFixed(0))
                 }
                 domain={
@@ -676,6 +681,11 @@ export default function SentimentPage() {
               />
               <ChartTooltip
                 labelFormatter={(l) => fmtDate(String(l))}
+                formatter={(value, name, item) => {
+                  const price = item.payload?.prices?.[String(name)];
+                  if (price == null) return [String(value), name];
+                  return [`${Number(value) > 0 ? "+" : ""}${Number(value).toFixed(1)}% (${fmtPrice(price)})`, name];
+                }}
                 contentStyle={{
                   background: "var(--mantine-color-dark-7)",
                   border: "none",
@@ -717,25 +727,25 @@ export default function SentimentPage() {
               {chartMode === "score" && (
                 <>
                   <ReferenceLine
-                    y={CALM_MIN}
+                    y={CONFIDENT_MIN}
                     stroke="var(--mantine-color-teal-5)"
                     strokeDasharray="3 3"
                     label={{
-                      value: `Calm +${CALM_MIN}`,
+                      value: `Confident +${CONFIDENT_MIN}`,
                       fill: "var(--mantine-color-teal-4)",
                       fontSize: 10,
-                      position: "right",
+                      position: "insideTopRight",
                     }}
                   />
                   <ReferenceLine
-                    y={ELEVATED_MIN}
+                    y={CAUTIOUS_MIN}
                     stroke="var(--mantine-color-red-5)"
                     strokeDasharray="3 3"
                     label={{
-                      value: "High",
+                      value: "Fearful",
                       fill: "var(--mantine-color-red-4)",
                       fontSize: 10,
-                      position: "right",
+                      position: "insideTopRight",
                     }}
                   />
                   <Area
@@ -759,7 +769,7 @@ export default function SentimentPage() {
                       value: "70",
                       fill: "var(--mantine-color-red-4)",
                       fontSize: 10,
-                      position: "right",
+                      position: "insideTopRight",
                     }}
                   />
                   <ReferenceLine
@@ -770,7 +780,7 @@ export default function SentimentPage() {
                       value: "40",
                       fill: "var(--mantine-color-teal-4)",
                       fontSize: 10,
-                      position: "right",
+                      position: "insideTopRight",
                     }}
                   />
                   <Line
@@ -793,7 +803,7 @@ export default function SentimentPage() {
                       value: "30",
                       fill: "var(--mantine-color-red-4)",
                       fontSize: 10,
-                      position: "right",
+                      position: "insideTopRight",
                     }}
                   />
                   <ReferenceLine
@@ -804,7 +814,7 @@ export default function SentimentPage() {
                       value: "20",
                       fill: "var(--mantine-color-yellow-4)",
                       fontSize: 10,
-                      position: "right",
+                      position: "insideTopRight",
                     }}
                   />
                   <Line
@@ -1325,15 +1335,15 @@ export default function SentimentPage() {
         <Group gap="md">
           {[
             {
-              label: `+${CALM_MIN} to +${SCORE_MAX} → Calm`,
+              label: `+${CONFIDENT_MIN} to +${SCORE_MAX} → Confident`,
               color: "teal",
             },
             {
-              label: `${ELEVATED_MIN} to +${CALM_MIN - 1} → Elevated`,
+              label: `${CAUTIOUS_MIN} to +${CONFIDENT_MIN - 1} → Cautious`,
               color: "yellow",
             },
             {
-              label: `${SCORE_MIN} to ${ELEVATED_MIN - 1} → High`,
+              label: `${SCORE_MIN} to ${CAUTIOUS_MIN - 1} → Fearful`,
               color: "red",
             },
           ].map(({ label, color }) => (
@@ -1344,7 +1354,7 @@ export default function SentimentPage() {
         </Group>
         <Text size="xs" c="dimmed" mt="sm">
           The label changes only after {CONFIRM_DAYS} closes in a row point the
-          same way, by at least a point when leaving Calm or High. Model output,
+          same way, by at least a point when leaving Confident or Fearful. Model output,
           not financial advice.
         </Text>
       </Paper>

@@ -84,3 +84,8 @@ export function getAccountSeries(
     .filter((s) => s.values[accountNumber] != null && (cutoff == null || s.date >= cutoff))
     .map((s) => ({ date: s.date, value: s.values[accountNumber] }));
 }
+
+/** The series with today's point set to the live value: the stored one is from the day's first load. */
+export function withLiveValue(series: AccountSeriesPoint[], today: string, value: number | null): AccountSeriesPoint[] {
+  return value === null ? series : [...series.filter((p) => p.date !== today), { date: today, value }];
+}

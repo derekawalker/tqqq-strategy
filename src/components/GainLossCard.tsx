@@ -45,8 +45,8 @@ export function GainLossCard() {
       <Stack gap="md" align="center">
         <Group gap={4} align="center">
           <Text c="dimmed" tt="uppercase" fw={600} style={CARD_LABEL_STYLE}>Gain / Loss</Text>
-          <Tooltip label="Difference between your starting cash (set in Settings) and current account liquidation value, adjusted for deposits and withdrawals" withArrow multiline w={260} radius="xs">
-            <IconInfoCircle size={13} style={{ color: "var(--mantine-color-dimmed)", cursor: "default", marginTop: 1 }} />
+          <Tooltip label="Difference between your starting cash (set in Settings) and current account liquidation value, adjusted for deposits and withdrawals" withArrow multiline w={260} radius="xs" events={{ hover: true, focus: true, touch: true }}>
+            <IconInfoCircle size={13} onClick={(e) => e.stopPropagation()} style={{ color: "var(--mantine-color-dimmed)", cursor: "default", marginTop: 1 }} />
           </Tooltip>
         </Group>
         {snapshotLoading || balanceLoading ? (

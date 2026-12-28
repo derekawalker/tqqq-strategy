@@ -1,9 +1,8 @@
 "use client";
 
-import { useMemo } from "react";
-import { useMediaQuery } from "@mantine/hooks";
+import { useMemo, useState } from "react";
 import {
-  Table, Text, Stack, Skeleton, Paper, Badge, ScrollArea, SimpleGrid,
+  Table, Text, Stack, Skeleton, Paper, Badge, ScrollArea, SimpleGrid, Group, Select, SegmentedControl,
 } from "@mantine/core";
 import { Outfit } from "next/font/google";
 import { useApp } from "@/lib/context/AppContext";
@@ -16,26 +15,29 @@ import { fmtMoney, fmtDateShort as fmtDate, createMask } from "@/lib/format";
 import { useAccountColor } from "@/lib/hooks/useAccountColor";
 
 export default function InterestDividendsPage() {
-  const { activeAccount, privacyMode, transactions, snapshotLoading } = useApp();
+  const { privacyMode, transactions, snapshotLoading } = useApp();
   const color = useAccountColor();
   const bg = useCardBg(color);
-  const isMobile = useMediaQuery("(max-width: 768px)");
   const mask = createMask(privacyMode);
 
   const accountTransactions = useMemo(() => {
-    const interestAndDividends = transactions.filter((t) => t.category === "interest" || t.category === "dividend");
-    if (!activeAccount) return interestAndDividends;
-    return interestAndDividends.filter((t) => t.accountNumber === activeAccount.accountNumber);
-  }, [transactions, activeAccount]);
+    return transactions.filter((t) => t.category === "interest" || t.category === "dividend");
+  }, [transactions]);
 
-  const totalDividends = useMemo(
-    () => accountTransactions.filter((t) => t.category === "dividend").reduce((s, t) => s + t.amount, 0),
-    [accountTransactions]
-  );
-  const totalInterest = useMemo(
-    () => accountTransactions.filter((t) => t.category === "interest").reduce((s, t) => s + t.amount, 0),
-    [accountTransactions]
-  );
+  const [type, setType] = useState("all");
+  const [year, setYear] = useState("all");
+  const yearOf = (time: string) => String(new Date(time).getFullYear());
+  const years = [...new Set(accountTransactions.map((t) => yearOf(t.time)))].sort().reverse();
+  // Another account may have nothing in the chosen year
+  const shownYear = years.includes(year) ? year : "all";
+  // The totals follow the year; the type only narrows the list below them
+  const inYear = accountTransactions.filter((t) => shownYear === "all" || yearOf(t.time) === shownYear);
+  const listed = inYear.filter((t) => type === "all" || t.category === type);
+
+  const totalOf = (category: string) =>
+    inYear.filter((t) => t.category === category).reduce((s, t) => s + t.amount, 0);
+  const totalDividends = totalOf("dividend");
+  const totalInterest = totalOf("interest");
   const total = totalDividends + totalInterest;
 
   if (snapshotLoading) {
@@ -78,7 +80,30 @@ export default function InterestDividendsPage() {
 
   return (
     <Stack gap="md">
-      <Text fw={700} size="xl">Interest & Dividends</Text>
+      <Group justify="space-between">
+        <Text fw={700} size="xl">Interest & Dividends</Text>
+        <Group gap="xs" wrap="nowrap">
+          <SegmentedControl
+            size="xs"
+            value={type}
+            onChange={setType}
+            data={[
+              { label: "All", value: "all" },
+              { label: "Dividends", value: "dividend" },
+              { label: "Interest", value: "interest" },
+            ]}
+          />
+          <Select
+            aria-label="Year"
+            size="xs"
+            w={104}
+            allowDeselect={false}
+            value={shownYear}
+            onChange={(v) => setYear(v ?? "all")}
+            data={[{ value: "all", label: "All years" }, ...years]}
+          />
+        </Group>
+      </Group>
       <SimpleGrid cols={3} spacing="md">
         <Paper p="md" radius={CARD_RADIUS} style={{ background: bg }}>
           <Stack align="center" gap={4}>
@@ -107,8 +132,8 @@ export default function InterestDividendsPage() {
       </SimpleGrid>
 
       <ScrollArea>
-          {accountTransactions.length === 0 ? (
-            <Text size="sm" c="dimmed" p="md">No interest or dividend transactions found.</Text>
+          {listed.length === 0 ? (
+            <Text size="sm" c="dimmed" p="md">Nothing to show here.</Text>
           ) : (
             <Table>
               <Table.Thead>
@@ -121,13 +146,13 @@ export default function InterestDividendsPage() {
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
-                {accountTransactions.map((t) => (
+                {listed.map((t) => (
                   <Table.Tr key={t.activityId}>
                     <Table.Td>
                       <Text size="sm" style={{ whiteSpace: "nowrap" }}>{fmtDate(t.time)}</Text>
                     </Table.Td>
-                    <Table.Td style={{ maxWidth: isMobile ? 120 : undefined }}>
-                      <Text size="sm" truncate="end">{t.description}</Text>
+                    <Table.Td>
+                      <Text size="sm" style={{ overflowWrap: "anywhere" }}>{t.description}</Text>
                     </Table.Td>
 
                     <Table.Td>
@@ -135,6 +160,7 @@ export default function InterestDividendsPage() {
                         size="sm"
                         color={t.category === "dividend" ? color : "teal"}
                         variant="light"
+                        style={{ minWidth: "max-content" }}
                       >
                         {t.category}
                       </Badge>

@@ -46,12 +46,19 @@ async function send(method: "POST" | "DELETE", body: object): Promise<string | n
  * Send the cancellations, then the new orders. A new order often replaces a cancelled one, so if
  * any cancellation fails no new order is sent: both would be open at once.
  */
-export async function submitOrderQueue(cancels: QueuedCancel[], places: QueuedOrder[]): Promise<QueueResult> {
+export async function submitOrderQueue(
+  cancels: QueuedCancel[],
+  places: QueuedOrder[],
+  /** Called with how many have been answered so far. */
+  onProgress?: (sent: number) => void,
+): Promise<QueueResult> {
+  let sent = 0;
   const done = new Set<QueuedOrder>();
   const errors: string[] = [];
 
   for (const order of cancels) {
     const error = await send("DELETE", { orderId: order.orderId, accountNumber: order.accountNumber });
+    onProgress?.(++sent);
     if (error === null) done.add(order);
     else errors.push(`Cancel ${order.side} ${order.shares}: ${error}`);
   }
@@ -66,6 +73,7 @@ export async function submitOrderQueue(cancels: QueuedCancel[], places: QueuedOr
   for (const order of places) {
     const { accountNumber, side, shares, price } = order;
     const error = await send("POST", { accountNumber, side, shares, price });
+    onProgress?.(++sent);
     if (error === null) done.add(order);
     else errors.push(`${side} ${shares}: ${error}`);
   }

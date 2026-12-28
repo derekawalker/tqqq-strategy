@@ -24,20 +24,16 @@ describe("snapToListedStrike", () => {
 });
 
 describe("strikesNearestExpiry", () => {
-  it("picks the expiry whose DTE is closest to the target and dedupes strikes", () => {
-    const data = {
-      callExpDateMap: {
-        "2026-07-10:8": { "60.0": [], "61.0": [] },
-        "2026-07-17:15": { "60.0": [], "62.0": [] },
-      },
-      putExpDateMap: {
-        "2026-07-10:8": { "59.0": [], "61.0": [] },
-      },
+  it("picks the expiry closest to the target and says which one", () => {
+    const chain = {
+      "2026-07-10:8": { "61.0": [], "59.0": [] },
+      "2026-07-17:15": { "60.0": [], "62.0": [] },
     };
-    expect(strikesNearestExpiry(data, 7)).toEqual([59, 60, 61]);
+    expect(strikesNearestExpiry(chain, 7)).toEqual({ strikes: [59, 61], expiry: "2026-07-10" });
+    expect(strikesNearestExpiry(chain, 20)).toEqual({ strikes: [60, 62], expiry: "2026-07-17" });
   });
 
-  it("returns [] when there are no expirations", () => {
-    expect(strikesNearestExpiry({}, 7)).toEqual([]);
+  it("returns nothing when there are no expirations", () => {
+    expect(strikesNearestExpiry({}, 7)).toEqual({ strikes: [], expiry: null });
   });
 });

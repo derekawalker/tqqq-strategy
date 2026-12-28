@@ -298,3 +298,13 @@ export function computeNextGridLevel0(
   const next = computeLevels(startingCash, anchor, sellPercentage, reductionFactor)[0];
   return next.shares > 0 ? next : null;
 }
+
+/** Where the ladder trades next: the current level's sell and the level below's buy (level 0's when nothing is owned). */
+export function nextTradePrices(summary: LevelsSummary | null): { sellPrice: number | null; buyPrice: number | null } {
+  if (!summary) return { sellPrice: null, buyPrice: null };
+  const { levels, currentLevel } = summary;
+  return {
+    sellPrice: levels[currentLevel]?.sellPrice ?? null,
+    buyPrice: levels[currentLevel + 1]?.buyPrice ?? null,
+  };
+}

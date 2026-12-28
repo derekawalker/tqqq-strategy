@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { dayLabelUTC, appendLiveQuote, computeTrend, type DailyBar } from "./trend";
+import { dayLabelUTC, appendLiveQuote, computeTrend, weekSpans, weeklyMoves, type DailyBar } from "./trend";
 
 describe("dayLabelUTC", () => {
   it("formats as M/D in UTC", () => {
@@ -78,5 +78,21 @@ describe("computeTrend", () => {
 
   it("only considers the trailing window", () => {
     expect(computeTrend([9, 8, 1, 2, 3, 4, 5, 6])).toBe(1);
+  });
+});
+
+describe("weekSpans", () => {
+  it("starts a week on Tuesday when Monday was a holiday", () => {
+    expect(weekSpans([4, 5, 2, 3])).toEqual([{ start: 0, end: 1 }, { start: 2, end: 3 }]);
+  });
+
+  it("keeps a weekend price with the week that just ended", () => {
+    expect(weekSpans([4, 5, 0])).toEqual([{ start: 0, end: 2 }]);
+  });
+});
+
+describe("weeklyMoves", () => {
+  it("measures each week from its first close to its last", () => {
+    expect(weeklyMoves([10, 12, 11, 8], [1, 5, 1, 5])).toEqual([2, -3]);
   });
 });

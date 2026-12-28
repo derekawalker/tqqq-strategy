@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { computeLevels, computeNextGridLevel0, matchLevel, matchOrder, matchFill, computeCurrentLevel, countOrdersByLevel, duplicateOrderKeys, levelForPrice, levelOfFill, cumulativeShares, expectedShares, summarizeLevels } from "./levels";
+import { computeLevels, computeNextGridLevel0, matchLevel, matchOrder, matchFill, computeCurrentLevel, countOrdersByLevel, duplicateOrderKeys, levelForPrice, levelOfFill, cumulativeShares, expectedShares, nextTradePrices, summarizeLevels } from "./levels";
 
 // ── computeLevels ─────────────────────────────────────────────────────────────
 
@@ -385,5 +385,19 @@ describe("reduction factor of 1", () => {
     const levels = computeLevels(88000, 50, 5, 1);
     expect(levels[0].shares).toBe(20);
     expect(levels.every((l) => Number.isFinite(l.shares))).toBe(true);
+  });
+});
+
+describe("nextTradePrices", () => {
+  const levels = computeLevels(200000, 70, 5, 0.95);
+  const at = (currentLevel: number) => nextTradePrices({ levels, currentLevel, ownedLevels: levels.slice(0, currentLevel + 1) });
+
+  it("sells the current level and buys the one below it", () => {
+    expect(at(2)).toEqual({ sellPrice: levels[2].sellPrice, buyPrice: levels[3].buyPrice });
+  });
+
+  it("buys level 0 when nothing is owned, and nothing past the last level", () => {
+    expect(at(-1)).toEqual({ sellPrice: null, buyPrice: levels[0].buyPrice });
+    expect(at(87).buyPrice).toBeNull();
   });
 });

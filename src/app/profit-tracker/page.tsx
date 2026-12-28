@@ -4,7 +4,7 @@ import React, { useMemo, useState } from "react";
 import { Outfit } from "next/font/google";
 
 const outfit = Outfit({ subsets: ["latin"] });
-import { Table, ScrollArea, Text, Center, Skeleton, Stack, Tabs, Group, Paper, SimpleGrid, Divider, Box } from "@mantine/core";
+import { Table, ScrollArea, Text, Center, Skeleton, Stack, Tabs, Group, Paper, SimpleGrid, Divider, Box, Select } from "@mantine/core";
 import { useApp } from "@/lib/context/AppContext";
 import { useAccountColor } from "@/lib/hooks/useAccountColor";
 import { useCardBg } from "@/lib/hooks/useCardBg";
@@ -251,6 +251,18 @@ function PeriodCard({ summary, value, header, privacyMode, color, selected, onCl
   );
 }
 
+/** What the unlabeled lines on each card are, by color. */
+function CardLegend({ color }: { color: string }) {
+  return (
+    <Group gap="md" justify="center">
+      {[["Equity", `${color}.5`], ["Options", "orange"], ["Interest and dividends", "lime"]].map(([label, c]) => (
+        <Text key={label} size="xs" c={c}>● <Text span size="xs" c="dimmed">{label}</Text></Text>
+      ))}
+      <Text size="xs" c="dimmed">(n) = number of trades or payments</Text>
+    </Group>
+  );
+}
+
 /** One month's change in account value, and what caused it. */
 function MonthValueSummary({ value, privacyMode, color }: { value: MonthValue; privacyMode: boolean; color: string }) {
   const mask = createMask(privacyMode);
@@ -312,6 +324,7 @@ export default function ProfitPage() {
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [selectedWeek, setSelectedWeek] = useState<string | null>(null);
   const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
+  const [selectedYear, setSelectedYear] = useState<string | null>(null);
 
   const mask = createMask(privacyMode);
 
@@ -472,8 +485,12 @@ export default function ProfitPage() {
     return { total, trades: rows.length, equityTotal, optionsTotal, intDivTotal: interestTotal + dividendsTotal, years };
   }, [rows, realizedOptionTrades, incomeTxns]);
 
+  const thisYear = String(new Date().getFullYear());
+  const years = [...new Set([thisYear, ...allTimeData.years.map((y) => y.year)])].sort().reverse();
+  const effectiveYear = selectedYear && years.includes(selectedYear) ? selectedYear : thisYear;
+
   const yearlyData = useMemo(() => {
-    const currentYear = new Date().getFullYear();
+    const currentYear = Number(effectiveYear);
     const yearStr = String(currentYear);
     const yearRows = rows.filter((r) => r.date.startsWith(yearStr));
     const yearOptions = realizedOptionTrades.filter((o) => new Date(o.time).toLocaleDateString("en-CA").startsWith(yearStr));
@@ -507,7 +524,7 @@ export default function ProfitPage() {
       optionsTotal, optionsTrades: yearOptions.length,
       intDivTotal, intDivTxns,
     };
-  }, [rows, realizedOptionTrades, incomeTxns]);
+  }, [rows, realizedOptionTrades, incomeTxns, effectiveYear]);
 
   if (snapshotLoading) {
     return (
@@ -572,6 +589,8 @@ export default function ProfitPage() {
           </Tabs.List>
         </Tabs>
       </Group>
+
+      {(period === "day" || period === "week" || period === "month") && <CardLegend color={accountColor} />}
 
       {period === "day" && (() => {
         const effectiveDay = (selectedDay && last7Days.some((d) => d.dateKey === selectedDay)) ? selectedDay : last7Days[0]?.dateKey ?? null;
@@ -700,6 +719,18 @@ export default function ProfitPage() {
 
       {period === "year" && (
         <Stack>
+          {years.length > 1 && (
+            <Select
+              aria-label="Year"
+              size="xs"
+              w={90}
+              ml="auto"
+              allowDeselect={false}
+              value={effectiveYear}
+              onChange={setSelectedYear}
+              data={years}
+            />
+          )}
           <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="md">
             {/* Equity */}
             <Paper p="md" radius={CARD_RADIUS} style={{ background: summaryBg, height: "100%" }}>

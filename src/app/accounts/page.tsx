@@ -10,8 +10,10 @@ import {
   Skeleton,
   ScrollArea,
   Switch,
+  UnstyledButton,
 } from "@mantine/core";
 import { Outfit } from "next/font/google";
+import { useRouter } from "next/navigation";
 import { useApp } from "@/lib/context/AppContext";
 import type { Account } from "@/lib/context/AppContext";
 import type { AccountBalance } from "@/lib/accountData";
@@ -324,6 +326,7 @@ function AccountColumn({
   privacyMode,
   enabled,
   onToggle,
+  onOpen,
   gridColumn,
 }: {
   data: AccountData;
@@ -331,6 +334,7 @@ function AccountColumn({
   privacyMode: boolean;
   enabled: boolean;
   onToggle: () => void;
+  onOpen: () => void;
   gridColumn: number;
 }) {
   const {
@@ -363,13 +367,15 @@ function AccountColumn({
       {/* Row 1: Header — always full opacity so toggle remains usable */}
       <Group gap={8} justify="center" wrap="nowrap">
         <Switch checked={enabled} onChange={onToggle} color={color} size="sm" />
-        <Text
-          fw={700}
-          size="sm"
-          style={{ whiteSpace: "nowrap", opacity: enabled ? 1 : 0.4 }}
-        >
-          {displayName}
-        </Text>
+        <UnstyledButton onClick={onOpen} title={`Open ${displayName}`}>
+          <Text
+            fw={700}
+            size="sm"
+            style={{ whiteSpace: "nowrap", opacity: enabled ? 1 : 0.4 }}
+          >
+            {displayName} ›
+          </Text>
+        </UnstyledButton>
       </Group>
 
       {/* Rows 2–5: Cards — grayed out when disabled */}
@@ -518,6 +524,7 @@ function CombinedColumn({
 function AccountsPageInner() {
   const {
     accounts,
+    setActiveAccount,
     balances,
     allFilledOrders,
     allWorkingOrders,
@@ -527,6 +534,7 @@ function AccountsPageInner() {
     privacyMode,
     allSnapshotLoading: snapshotLoading,
   } = useApp();
+  const router = useRouter();
   const mask = createMask(privacyMode);
   const today = toDateKey(new Date());
   const DISABLED_KEY = "tqqq-accounts-disabled";
@@ -706,6 +714,10 @@ function AccountsPageInner() {
               privacyMode={privacyMode}
               enabled={!disabledAccounts.has(data.account.accountNumber)}
               onToggle={() => toggleAccount(data.account.accountNumber)}
+              onOpen={() => {
+                setActiveAccount(data.account);
+                router.push("/");
+              }}
               gridColumn={i + 1}
             />
           ))}

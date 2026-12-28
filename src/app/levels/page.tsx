@@ -1,9 +1,9 @@
 "use client";
 
 import { Fragment, useRef, useEffect, useState } from "react";
-import { Table, Text, Center, ThemeIcon, Stack, Tooltip, Group, Badge, NumberInput } from "@mantine/core";
-import { IconCheck, IconPlayerPlayFilled } from "@tabler/icons-react";
-import { useMediaQuery } from "@mantine/hooks";
+import { Table, Text, Center, ThemeIcon, Stack, Tooltip, Group, Badge, NumberInput, UnstyledButton } from "@mantine/core";
+import { IconCheck, IconChevronDown, IconChevronUp, IconPlayerPlayFilled } from "@tabler/icons-react";
+import { useLocalStorage, useMediaQuery } from "@mantine/hooks";
 import { useApp } from "@/lib/context/AppContext";
 import { useLevels } from "@/lib/hooks/useLevels";
 import { cumulativeShares, expectedShares, firstLevelShare, levelForPrice } from "@/lib/levels";
@@ -66,12 +66,20 @@ export default function LevelsPage() {
     setCustomBalances((prev) => ({ ...prev, [accountKey]: val }));
   const currentRowRef = useRef<HTMLTableRowElement>(null);
 
+  const [chartOpen, setChartOpen] = useLocalStorage({ key: "levels-chart-open", defaultValue: true });
+
+  // Once per account, as soon as the price's row exists: price moves and fills must not
+  // pull the page away from where it's being read.
+  const scrolledFor = useRef<string | null>(null);
   useEffect(() => {
-    currentRowRef.current?.scrollIntoView({
-      behavior: "smooth",
-      block: "center",
+    if (!currentRowRef.current || scrolledFor.current === accountKey) return;
+    // Next frame, after the shell has put a newly opened page back to the top
+    const frame = requestAnimationFrame(() => {
+      scrolledFor.current = accountKey;
+      currentRowRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
     });
-  }, [summary?.currentLevel, activeAccount?.accountNumber]);
+    return () => cancelAnimationFrame(frame);
+  });
 
   if (!summary) {
     return (
@@ -112,7 +120,7 @@ export default function LevelsPage() {
 
   return (
     <>
-    <Stack gap="md" pb={isMobile ? 230 : 240}>
+    <Stack gap="md" pb={chartOpen ? (isMobile ? 230 : 240) : 70}>
       <Group justify="space-between" align="flex-end">
         <Text fw={700} size="xl">
           Levels
@@ -132,7 +140,9 @@ export default function LevelsPage() {
                 overflow: "hidden",
               }}
             >
+              <Text size="xs" c="dimmed" pl={12} style={{ whiteSpace: "nowrap" }}>L0 size</Text>
               <NumberInput
+                aria-label="Account value to size level 0 from"
                 placeholder={balance?.totalValue ? mask(fmt(balance.totalValue, 0)) : "Balance"}
                 value={customBalance}
                 onChange={setCustomBalance}
@@ -163,7 +173,11 @@ export default function LevelsPage() {
         )}
       </Group>
 
-      <Table>
+      {/* On mobile .app-main scrolls, and its own top padding (header + md) already offsets sticky rows */}
+      <Table
+        stickyHeader
+        stickyHeaderOffset={isMobile ? "calc(-1 * var(--mantine-spacing-md))" : "var(--app-shell-header-height, 0px)"}
+      >
         <Table.Thead>
           <Table.Tr style={{ verticalAlign: "top" }}>
             <Table.Th w={40} />
@@ -309,7 +323,19 @@ export default function LevelsPage() {
         overflow: "hidden",
       }}
     >
-      <MiniChartCard bottomFlush height={isMobile ? 160 : 220} />
+      <UnstyledButton
+        onClick={() => setChartOpen(!chartOpen)}
+        aria-expanded={chartOpen}
+        w="100%"
+        py={4}
+        style={{ background: "var(--mantine-color-dark-7)" }}
+      >
+        <Group gap={4} justify="center">
+          <Text size="xs" c="dimmed">{chartOpen ? "Hide chart" : "Show chart"}</Text>
+          {chartOpen ? <IconChevronDown size={12} /> : <IconChevronUp size={12} />}
+        </Group>
+      </UnstyledButton>
+      {chartOpen && <MiniChartCard bottomFlush height={isMobile ? 160 : 220} />}
     </div>
     </>
   );

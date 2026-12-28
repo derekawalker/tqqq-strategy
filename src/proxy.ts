@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { loginPath } from "@/lib/nextPath";
 import {
   SESSION_COOKIE,
   SESSION_TTL_SECONDS,
@@ -37,7 +38,7 @@ export async function proxy(request: NextRequest) {
     if (pathname.startsWith("/api/")) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
-    const loginUrl = new URL("/login", request.url);
+    const loginUrl = new URL(loginPath(pathname + request.nextUrl.search), request.url);
     return NextResponse.redirect(loginUrl);
   }
 

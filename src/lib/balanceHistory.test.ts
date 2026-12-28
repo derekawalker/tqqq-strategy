@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { needsSnapshot, needsSnapshotUpdate, recordSnapshot, getAccountSeries, type BalanceSnapshot } from "./balanceHistory";
+import { needsSnapshot, needsSnapshotUpdate, recordSnapshot, getAccountSeries, withLiveValue, type BalanceSnapshot } from "./balanceHistory";
 
 // ── needsSnapshot ────────────────────────────────────────────────────────────
 
@@ -116,5 +116,18 @@ describe("getAccountSeries", () => {
 
   it("returns an empty array for an unknown account", () => {
     expect(getAccountSeries(history, "Z", "all", "2026-06-12")).toEqual([]);
+  });
+});
+
+describe("withLiveValue", () => {
+  const series = [{ date: "2026-06-11", value: 100 }, { date: "2026-06-12", value: 105 }];
+
+  it("replaces today's stored value, or adds today", () => {
+    expect(withLiveValue(series, "2026-06-12", 110)).toEqual([series[0], { date: "2026-06-12", value: 110 }]);
+    expect(withLiveValue(series, "2026-06-13", 110)).toHaveLength(3);
+  });
+
+  it("leaves the series alone without a balance", () => {
+    expect(withLiveValue(series, "2026-06-12", null)).toBe(series);
   });
 });

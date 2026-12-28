@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useMemo, useEffect, useCallback } from "react";
-import { useMediaQuery } from "@mantine/hooks";
+import { useLocalStorage, useMediaQuery } from "@mantine/hooks";
 import {
   Paper, Stack, Text, Group, SegmentedControl, Center,
   Button, Alert, Loader, Table, Badge, Modal,
@@ -10,7 +10,9 @@ import { IconAlertTriangle, IconHistory } from "@tabler/icons-react";
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, Customized } from "recharts";
 import { useApp } from "@/lib/context/AppContext";
 import { useAccountColor } from "@/lib/hooks/useAccountColor";
-import { getAccountSeries, type HistoryRange } from "@/lib/balanceHistory";
+import { useBalances } from "@/lib/hooks/useBalances";
+import { moneyMoved } from "@/lib/monthValue";
+import { getAccountSeries, withLiveValue, type HistoryRange } from "@/lib/balanceHistory";
 import { fmt, fmtMoney, fmtDateKey, toDateKey, createMask } from "@/lib/format";
 
 const RANGE_OPTIONS: { label: string; value: HistoryRange }[] = [
@@ -156,42 +158,56 @@ function RestorePanel({ currentDays }: { currentDays: number }) {
 }
 
 export default function HistoryPage() {
-  const { activeAccount, balanceHistory, privacyMode } = useApp();
+  const { activeAccount, balanceHistory, privacyMode, transactions } = useApp();
+  const { balance } = useBalances();
   const color = useAccountColor();
   const isMobile = useMediaQuery("(max-width: 768px)");
   const mask = createMask(privacyMode);
   const [showRestore, setShowRestore] = useState(false);
 
-  const [range, setRange] = useState<HistoryRange>(() => {
-    if (typeof window === "undefined") return "3m";
-    return (localStorage.getItem("history-range") as HistoryRange) ?? "3m";
+  // Read after the first paint, so the server's markup and the browser's agree
+  const [range, setRange] = useLocalStorage<HistoryRange>({
+    key: "history-range",
+    defaultValue: "3m",
+    serialize: (v) => v,
+    deserialize: (v) => RANGE_OPTIONS.find((o) => o.value === v)?.value ?? "3m",
   });
-
-  const handleRangeChange = (v: string) => {
-    const r = v as HistoryRange;
-    setRange(r);
-    localStorage.setItem("history-range", r);
-  };
 
   const series = useMemo(() => {
     if (!activeAccount) return [];
-    return getAccountSeries(balanceHistory, activeAccount.accountNumber, range, toDateKey(new Date()));
-  }, [balanceHistory, activeAccount, range]);
+    const today = toDateKey(new Date());
+    return withLiveValue(
+      getAccountSeries(balanceHistory, activeAccount.accountNumber, range, today),
+      today,
+      balance?.totalValue ?? null,
+    );
+  }, [balanceHistory, activeAccount, range, balance]);
 
-  const { min, max, change, changePercent } = useMemo(() => {
-    if (series.length === 0) return { min: 0, max: 100, change: 0, changePercent: 0 };
+  const { min, max, change, changePercent, moved, movedEstimated } = useMemo(() => {
+    if (series.length === 0) return { min: 0, max: 100, change: 0, changePercent: 0, moved: 0, movedEstimated: false };
     const values = series.map((p) => p.value);
     const first = values[0];
     const last = values[values.length - 1];
+    const transfers = transactions
+      .filter((t) => t.category === "transfer")
+      .map((t) => ({ date: toDateKey(new Date(t.time)), amount: t.amount }));
+    const { moved, movedEstimated } = moneyMoved(series, transfers);
+    const change = last - first - moved;
+    // Money added is part of what the change was earned on
+    const base = first + Math.max(0, moved);
     return {
+      moved,
+      movedEstimated,
       min: Math.min(...values),
       max: Math.max(...values),
-      change: last - first,
-      changePercent: first !== 0 ? ((last - first) / first) * 100 : 0,
+      change,
+      changePercent: base > 0 ? (change / base) * 100 : 0,
     };
-  }, [series]);
+  }, [series, transactions]);
 
   const pad = (max - min) * 0.08 || max * 0.05 || 10;
+  // Gridlines can be under $1k apart, where whole thousands would repeat or look uneven
+  const kDecimals = max - min + 2 * pad < 4_000 ? 2 : max - min + 2 * pad < 40_000 ? 1 : 0;
   const changeColor = change >= 0 ? "teal" : "red";
   const changeSign = change >= 0 ? "+" : "";
 
@@ -209,7 +225,7 @@ export default function HistoryPage() {
           >
             {showRestore ? "Hide restore" : "Restore backup"}
           </Button>
-          <SegmentedControl size="xs" value={range} onChange={handleRangeChange} data={RANGE_OPTIONS} />
+          <SegmentedControl size="xs" value={range} onChange={(v) => setRange(v as HistoryRange)} data={RANGE_OPTIONS} />
         </Group>
       </Group>
 
@@ -253,6 +269,12 @@ export default function HistoryPage() {
                 </Text>
               )}
             </Group>
+            {moved !== 0 && (
+              <Text size="xs" c="dimmed" ta="right" mt={-12}>
+                Not counting {mask(fmtMoney(Math.abs(moved), false, 0))} moved {moved > 0 ? "in" : "out"}
+                {movedEstimated && ", partly estimated from a jump in the balance"}
+              </Text>
+            )}
 
             <ResponsiveContainer width="100%" height={isMobile ? 280 : 360}>
               <AreaChart data={series} margin={{ top: 10, right: isMobile ? 8 : 16, left: 0, bottom: 0 }}>
@@ -274,9 +296,9 @@ export default function HistoryPage() {
                 />
                 <YAxis
                   domain={[min - pad, max + pad]}
-                  tickFormatter={(v: number) => mask(`$${fmt(v / 1000, 0)}k`)}
+                  tickFormatter={(v: number) => mask(`$${fmt(v / 1000, kDecimals)}k`)}
                   tick={{ fontSize: 11, fill: "var(--mantine-color-gray-5)" }}
-                  width={isMobile ? 48 : 60}
+                  width={isMobile ? 56 : 64}
                   axisLine={false}
                   tickLine={false}
                 />

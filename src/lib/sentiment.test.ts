@@ -3,8 +3,8 @@ import { fmtDate } from "./format";
 import {
   SCORE_MIN,
   SCORE_MAX,
-  CALM_MIN,
-  ELEVATED_MIN,
+  CONFIDENT_MIN,
+  CAUTIOUS_MIN,
   classifyRegime,
   computeSeries,
   backtestRegimes,
@@ -25,20 +25,20 @@ describe("score range", () => {
 
 describe("classifyRegime", () => {
   it("classifies on raw thresholds with no prior regime", () => {
-    expect(classifyRegime(CALM_MIN)).toBe("Calm");
-    expect(classifyRegime(ELEVATED_MIN)).toBe("Elevated");
-    expect(classifyRegime(ELEVATED_MIN - 1)).toBe("High");
+    expect(classifyRegime(CONFIDENT_MIN)).toBe("Confident");
+    expect(classifyRegime(CAUTIOUS_MIN)).toBe("Cautious");
+    expect(classifyRegime(CAUTIOUS_MIN - 1)).toBe("Fearful");
   });
 
   it("applies hysteresis so it doesn't whipsaw at the boundary", () => {
-    // Sitting at Calm, a one-point dip below the entry threshold holds.
-    expect(classifyRegime(CALM_MIN - 1, "Calm")).toBe("Calm");
-    // Two points below flips to Elevated.
-    expect(classifyRegime(CALM_MIN - 2, "Calm")).toBe("Elevated");
-    // Sitting at High, a one-point rise above the exit threshold holds.
-    expect(classifyRegime(ELEVATED_MIN + 1, "High")).toBe("High");
-    // Two points above leaves High.
-    expect(classifyRegime(ELEVATED_MIN + 2, "High")).toBe("Elevated");
+    // Sitting at Confident, a one-point dip below the entry threshold holds.
+    expect(classifyRegime(CONFIDENT_MIN - 1, "Confident")).toBe("Confident");
+    // Two points below flips to Cautious.
+    expect(classifyRegime(CONFIDENT_MIN - 2, "Confident")).toBe("Cautious");
+    // Sitting at Fearful, a one-point rise above the exit threshold holds.
+    expect(classifyRegime(CAUTIOUS_MIN + 1, "Fearful")).toBe("Fearful");
+    // Two points above leaves Fearful.
+    expect(classifyRegime(CAUTIOUS_MIN + 2, "Fearful")).toBe("Cautious");
   });
 });
 
@@ -75,15 +75,15 @@ describe("computeSeries", () => {
     expect(series).toHaveLength(290);
   });
 
-  it("reads Calm during the calm uptrend", () => {
+  it("reads Confident during the calm uptrend", () => {
     const calm = series[259]; // last calm day
-    expect(calm.regime).toBe("Calm");
+    expect(calm.regime).toBe("Confident");
     expect(calm.total).toBeGreaterThan(0);
   });
 
-  it("reads High during the crash", () => {
+  it("reads Fearful during the crash", () => {
     const crash = series[series.length - 1];
-    expect(crash.regime).toBe("High");
+    expect(crash.regime).toBe("Fearful");
     expect(crash.total).toBeLessThan(0);
     expect(crash.scores.term).toBeLessThan(0); // backwardation penalised
   });
@@ -93,7 +93,7 @@ describe("label changes", () => {
   const series = computeSeries(syntheticInput());
 
   it("wait for three closes in a row", () => {
-    const change = series.findIndex((d, i) => i > 259 && d.regime !== "Calm");
+    const change = series.findIndex((d, i) => i > 259 && d.regime !== "Confident");
     expect(series[change - 1].pending?.days).toBe(2);
     expect(series[change - 2].pending?.days).toBe(1);
     expect(series[change - 3].pending).toBeNull();
@@ -101,12 +101,12 @@ describe("label changes", () => {
   });
 
   it("explain what it takes using the real thresholds", () => {
-    // From High, a score of +1 isn't enough: it takes +2
-    expect(regimeHint("High", null)).toContain("+2 or higher");
-    expect(classifyRegime(2, "High")).toBe("Elevated");
-    expect(regimeHint("Calm", null)).toContain("2 or lower");
-    expect(classifyRegime(2, "Calm")).toBe("Elevated");
-    expect(regimeHint("Calm", { regime: "High", days: 1 })).toBe("Leaning High: 1 of 3 closes needed to change.");
+    // From Fearful, a score of +1 isn't enough: it takes +2
+    expect(regimeHint("Fearful", null)).toContain("+2 or higher");
+    expect(classifyRegime(2, "Fearful")).toBe("Cautious");
+    expect(regimeHint("Confident", null)).toContain("2 or lower");
+    expect(classifyRegime(2, "Confident")).toBe("Cautious");
+    expect(regimeHint("Confident", { regime: "Fearful", days: 1 })).toBe("Leaning Fearful: 1 of 3 closes needed to change.");
   });
 });
 
@@ -123,8 +123,8 @@ describe("backtestRegimes", () => {
   it("separates forward returns by regime in a trending series", () => {
     const series = computeSeries(syntheticInput());
     const bt = backtestRegimes(series, 10);
-    const on = bt.stats.find((s) => s.regime === "Calm");
-    const off = bt.stats.find((s) => s.regime === "High");
+    const on = bt.stats.find((s) => s.regime === "Confident");
+    const off = bt.stats.find((s) => s.regime === "Fearful");
     expect(on).toBeDefined();
     expect(off).toBeDefined();
     // Up-trend days look forward into more up-trend; crash days into more crash.

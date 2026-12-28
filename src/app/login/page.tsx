@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Center, Stack, Paper, Text, PasswordInput, Button } from "@mantine/core";
 import { Outfit } from "next/font/google";
+import { safeNextPath } from "@/lib/nextPath";
 import { clearBrokerCache } from "@/lib/brokerCache";
 import { CARD_RADIUS } from "@/lib/cardStyles";
 
@@ -28,9 +29,10 @@ export default function LoginPage() {
       });
       if (res.ok) {
         // A full load, not a client navigation: the app's data loads were refused before login.
-        window.location.assign("/");
+        window.location.assign(safeNextPath(new URLSearchParams(window.location.search).get("next")));
       } else {
-        setError("Incorrect password.");
+        const { error } = await res.json().catch(() => ({ error: null }));
+        setError(res.status === 401 ? "Incorrect password." : (error ?? "Something went wrong."));
       }
     } catch {
       setError("Something went wrong.");
@@ -50,6 +52,7 @@ export default function LoginPage() {
               value={password}
               onChange={(e) => setPassword(e.currentTarget.value)}
               error={error}
+              autoComplete="current-password"
               autoFocus
             />
             <Button type="submit" loading={loading} fullWidth>

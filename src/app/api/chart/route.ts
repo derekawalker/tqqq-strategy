@@ -1,17 +1,14 @@
 import YahooFinance from "yahoo-finance2";
+import { lastDayCandles, type Candle } from "@/lib/chartCandles";
 import { getCached, setCached } from "@/lib/ttlCache";
 
 const yf = new YahooFinance({ suppressNotices: ["yahooSurvey"] });
 
-export interface Candle {
-  time: number;  // ms timestamp
-  close: number;
-}
-
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const range = searchParams.get("range") ?? "1w";
-  const days = range === "1d" ? 1 : range === "1w" ? 7 : 30;
+  // 1D reaches back past a long weekend, then keeps the last session below
+  const days = range === "1d" ? 5 : range === "1w" ? 7 : 30;
   const interval = range === "1d" ? "5m" : range === "1w" ? "30m" : "1d";
 
   // Several cards mount their own chart at once (dashboard minis, the chart
@@ -27,10 +24,11 @@ export async function GET(request: Request) {
       interval,
     });
 
-    const candles: Candle[] = (result.quotes ?? [])
+    const all: Candle[] = (result.quotes ?? [])
       .filter((q) => q.close != null)
       .map((q) => ({ time: (q.date as Date).getTime(), close: q.close as number }));
 
+    const candles = range === "1d" ? lastDayCandles(all) : all;
     setCached(cacheKey, candles);
     return Response.json(candles);
   } catch (err) {

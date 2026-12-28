@@ -15,8 +15,8 @@
 // Types
 // ---------------------------------------------------------------------------
 
-/** How big the coming swings are likely to be. Says nothing about direction. */
-export type Regime = "Calm" | "Elevated" | "High";
+/** The market's mood. It goes with how big the coming swings are likely to be, and says nothing about direction. */
+export type Regime = "Confident" | "Cautious" | "Fearful";
 
 export interface SignalScores {
   vs200: number;
@@ -158,8 +158,8 @@ export const SCORE_MAX = SIGNAL_SPECS.reduce((s, sp) => s + range(sp.tiers).max,
 // Regime thresholds + hysteresis
 // ---------------------------------------------------------------------------
 
-export const CALM_MIN = 4; // score ≥ 4 → Calm
-export const ELEVATED_MIN = 0; // score ≥ 0 → Elevated, else High
+export const CONFIDENT_MIN = 4; // score ≥ 4 → Confident
+export const CAUTIOUS_MIN = 0; // score ≥ 0 → Cautious, else Fearful
 const HYSTERESIS = 1; // band that must be crossed to *leave* a regime
 
 /**
@@ -174,22 +174,22 @@ export const CONFIRM_DAYS = 3;
  * so a single boundary-crossing day doesn't move it.
  */
 export function classifyRegime(score: number, prev?: Regime): Regime {
-  if (prev === "Calm") {
-    if (score >= CALM_MIN - HYSTERESIS) return "Calm";
-    if (score >= ELEVATED_MIN - HYSTERESIS) return "Elevated";
-    return "High";
+  if (prev === "Confident") {
+    if (score >= CONFIDENT_MIN - HYSTERESIS) return "Confident";
+    if (score >= CAUTIOUS_MIN - HYSTERESIS) return "Cautious";
+    return "Fearful";
   }
-  if (prev === "High") {
-    if (score <= ELEVATED_MIN + HYSTERESIS) return "High";
-    if (score <= CALM_MIN + HYSTERESIS) return "Elevated";
-    return "Calm";
+  if (prev === "Fearful") {
+    if (score <= CAUTIOUS_MIN + HYSTERESIS) return "Fearful";
+    if (score <= CONFIDENT_MIN + HYSTERESIS) return "Cautious";
+    return "Confident";
   }
-  if (score >= CALM_MIN) return "Calm";
-  if (score >= ELEVATED_MIN) return "Elevated";
-  return "High";
+  if (score >= CONFIDENT_MIN) return "Confident";
+  if (score >= CAUTIOUS_MIN) return "Cautious";
+  return "Fearful";
 }
 
-const SEVERITY: Record<Regime, number> = { Calm: 0, Elevated: 1, High: 2 };
+const SEVERITY: Record<Regime, number> = { Confident: 0, Cautious: 1, Fearful: 2 };
 
 /** A label change that has started but not yet held for CONFIRM_DAYS closes. */
 export interface PendingRegime {
@@ -203,18 +203,18 @@ export function regimeHint(regime: Regime, pending: PendingRegime | null): strin
     return `Leaning ${pending.regime}: ${pending.days} of ${CONFIRM_DAYS} closes needed to change.`;
   }
   const closes = `for ${CONFIRM_DAYS} closes in a row`;
-  if (regime === "Calm") return `Changes if the score is ${CALM_MIN - HYSTERESIS - 1} or lower ${closes}.`;
-  if (regime === "High") return `Changes if the score is +${ELEVATED_MIN + HYSTERESIS + 1} or higher ${closes}.`;
-  return `Changes if the score is +${CALM_MIN} or higher, or below ${ELEVATED_MIN}, ${closes}.`;
+  if (regime === "Confident") return `Changes if the score is ${CONFIDENT_MIN - HYSTERESIS - 1} or lower ${closes}.`;
+  if (regime === "Fearful") return `Changes if the score is +${CAUTIOUS_MIN + HYSTERESIS + 1} or higher ${closes}.`;
+  return `Changes if the score is +${CONFIDENT_MIN} or higher, or below ${CAUTIOUS_MIN}, ${closes}.`;
 }
 
 export function regimeSummary(regime: Regime): string {
   // Volatility, not direction: a 2013–2026 ladder backtest found that using this to pause or
   // shrink dip buys cost 35–68pp of return for a modest drawdown cut.
   const swings = {
-    Calm: "Smaller swings than usual are likely.",
-    Elevated: "Swings may be a bit bigger than in calm markets.",
-    High: "Big swings are likely, up as well as down.",
+    Confident: "Smaller swings than usual are likely.",
+    Cautious: "Swings may be a bit bigger than when the market is confident.",
+    Fearful: "Big swings are likely, up as well as down.",
   }[regime];
   return `${swings} This isn't a signal to buy or sell.`;
 }
@@ -404,7 +404,7 @@ export function computeSeries(input: SeriesInput): DayScore[] {
       current = target;
       pending = null;
     } else {
-      // Moving from Elevated toward Calm one day and High the next starts the count again
+      // Moving from Cautious toward Confident one day and Fearful the next starts the count again
       const from = SEVERITY[current];
       const sameWay: boolean =
         pending !== null && Math.sign(SEVERITY[pending.regime] - from) === Math.sign(SEVERITY[target] - from);
@@ -491,7 +491,7 @@ export function backtestRegimes(series: DayScore[], horizonDays = 20): Backtest 
     buckets.set(d.regime, b);
   }
 
-  const order: Regime[] = ["Calm", "Elevated", "High"];
+  const order: Regime[] = ["Confident", "Cautious", "Fearful"];
   const mean = (xs: number[]) => xs.reduce((s, x) => s + x, 0) / xs.length;
   const stats: RegimeStat[] = order
     .filter((r) => buckets.has(r))

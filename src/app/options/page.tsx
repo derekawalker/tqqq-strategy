@@ -19,10 +19,10 @@ import {
   Button,
 } from "@mantine/core";
 import { CARD_RADIUS } from "@/lib/cardStyles";
-import { useMediaQuery } from "@mantine/hooks";
+import { useDebouncedValue, useLocalStorage, useMediaQuery } from "@mantine/hooks";
 import { useApp } from "@/lib/context/AppContext";
 import { useLevels } from "@/lib/hooks/useLevels";
-import { createMask, fmt, fmtMoney } from "@/lib/format";
+import { createMask, fmt, fmtDateKey, fmtMoney } from "@/lib/format";
 import { openOptionProfit } from "@/lib/optionTrades";
 import { useAccountColor } from "@/lib/hooks/useAccountColor";
 import {
@@ -44,7 +44,8 @@ import {
 } from "recharts";
 import type { OptionPosition } from "@/lib/schwab/parse";
 import type { Level } from "@/lib/levels";
-import { estimateCallSale, estimatePutSale, type SaleEconomics } from "@/lib/optionYield";
+import { weekSpans, weeklyMoves } from "@/lib/trend";
+import { estimatePutSale, feeToClose, type SaleEconomics } from "@/lib/optionYield";
 import { ivFor, IV_SCALE, DIV_YIELD } from "@/lib/volModel";
 import { ivRankGuidance, IV_RANK_GUIDANCE_LABEL } from "@/lib/ivRank";
 import { nextEvent, eventGuidance, calendarNeedsRefresh, MARKET_EVENTS } from "@/lib/marketEvents";
@@ -135,38 +136,11 @@ function DayChangeBanner({
     0,
   );
 
-  // Week chunks from day-of-week data
-  const weekChunks: { x1: string; x2: string }[] = [];
-  let weekStart = 0;
-  for (let i = 1; i < dates30.length; i++) {
-    if (daysOfWeek30[i] === 1) {
-      weekChunks.push({ x1: dates30[weekStart], x2: dates30[i - 1] });
-      weekStart = i;
-    }
-  }
-  if (weekStart < dates30.length) {
-    weekChunks.push({
-      x1: dates30[weekStart],
-      x2: dates30[dates30.length - 1],
-    });
-  }
-
-  // Actual weekly (Mon→end-of-week) moves for stats
-  const weeklyMoves = weekChunks.map((chunk) => {
-    const si = dates30.indexOf(chunk.x1);
-    const ei = dates30.indexOf(chunk.x2);
-    return { dollar: closes30[ei] - closes30[si] };
-  });
-  const avg5Move = weeklyMoves.length
-    ? weeklyMoves.reduce((s, w) => s + Math.abs(w.dollar), 0) /
-      weeklyMoves.length
-    : 0;
-  const max5Up = weeklyMoves.length
-    ? weeklyMoves.reduce((b, w) => (w.dollar > b.dollar ? w : b))
-    : { dollar: 0 };
-  const max5Down = weeklyMoves.length
-    ? weeklyMoves.reduce((b, w) => (w.dollar < b.dollar ? w : b))
-    : { dollar: 0 };
+  const weekChunks = weekSpans(daysOfWeek30).map(({ start, end }) => ({ x1: dates30[start], x2: dates30[end] }));
+  const moves = weeklyMoves(closes30, daysOfWeek30);
+  const avgMove = moves.length ? moves.reduce((sum, m) => sum + Math.abs(m), 0) / moves.length : 0;
+  const maxUp = Math.max(0, ...moves);
+  const maxDown = Math.min(0, ...moves);
 
   const trend2Up = slope2 >= 0;
   const trendLineColor =
@@ -219,21 +193,20 @@ function DayChangeBanner({
                     ta="center"
                     style={{ color: "rgba(239,68,68,1)" }}
                   >
-                    Trending Down — Favor selling calls.
+                    Trending Down — Go easy on selling puts.
                   </Text>
                   <Text size="xs" c="dimmed" ta="center">
-                    For best premium, sell on a down day when IV is elevated.
+                    If you do sell, pick strikes further below the price or sell fewer.
                   </Text>
                 </Stack>
               );
             return (
               <Stack gap={2} align="center">
                 <Text size="xs" fw={700} c="dimmed" ta="center">
-                  Composite Trend is Neutral — Calls and puts are both viable.
+                  Mixed Trend — No strong case for or against selling puts.
                 </Text>
                 <Text size="xs" c="dimmed" ta="center">
-                  Try to sell puts on down days and calls on up days for better
-                  premium.
+                  Puts pay more on down days.
                 </Text>
               </Stack>
             );
@@ -412,7 +385,7 @@ function DayChangeBanner({
                   fw={600}
                   style={{ fontSize: 9, letterSpacing: "0.04em" }}
                 >
-                  5 DTE
+                  Weekly moves, last {moves.length} weeks
                 </Text>
               }
               labelPosition="left"
@@ -435,7 +408,7 @@ function DayChangeBanner({
                   </Text>
                 </Group>
                 <Text size="xs" fw={700} style={{ color: "rgba(239,68,68,1)" }}>
-                  ${max5Down.dollar.toFixed(2)}
+                  {fmtMoney(maxDown)}
                 </Text>
               </Stack>
               <Stack gap={0} align="center">
@@ -455,7 +428,7 @@ function DayChangeBanner({
                   </Text>
                 </Group>
                 <Text size="xs" fw={700}>
-                  ${avg5Move.toFixed(2)}
+                  {fmtMoney(avgMove)}
                 </Text>
               </Stack>
               <Stack gap={0} align="center">
@@ -479,7 +452,7 @@ function DayChangeBanner({
                   fw={700}
                   style={{ color: "rgba(20,184,166,1)" }}
                 >
-                  +${max5Up.dollar.toFixed(2)}
+                  {fmtMoney(maxUp, true)}
                 </Text>
               </Stack>
             </Group>
@@ -610,6 +583,7 @@ function PositionAdvice({
   privacyMode: boolean;
 }) {
   const mask = createMask(privacyMode);
+  const broker = useApp().activeAccount?.broker ?? "schwab";
   if (position.longQty > 0) return <BoughtPutAdvice position={position} mask={mask} />;
 
   const lime = "var(--mantine-color-lime-5)";
@@ -640,12 +614,11 @@ function PositionAdvice({
   // ── fees ───────────────────────────────────────────────────────────────────
   const currentPricePerShare =
     position.shortQty > 0 ? costToClose / (position.shortQty * 100) : 0;
-  const noFee = currentPricePerShare <= 0.05;
-  const totalFee = noFee ? 0 : position.shortQty * 0.65;
+  const totalFee = feeToClose(broker, position.shortQty, currentPricePerShare);
   const closeNowPnl = currentPnl - totalFee;
   const closeNowColor =
     closeNowPnl < 0 ? red : closeNowPnl >= expectedPnl ? lime : yellow;
-  const feeColor = noFee ? lime : red;
+  const feeColor = totalFee === 0 ? lime : red;
   const holdColor = lime;
 
   return (
@@ -655,8 +628,8 @@ function PositionAdvice({
           Profit vs Decay
         </Text>
         <Text size="xs" style={{ color: profitColor }}>
-          {mask(`$${currentPnl.toFixed(2)}`)} /{" "}
-          {mask(`$${expectedPnl.toFixed(2)}`)}
+          {mask(fmtMoney(currentPnl))} /{" "}
+          {mask(fmtMoney(expectedPnl))}
         </Text>
       </Stack>
       <Stack gap={0} align="center">
@@ -664,7 +637,7 @@ function PositionAdvice({
           Fee to Close
         </Text>
         <Text size="xs" style={{ color: feeColor }}>
-          {noFee ? "$0.00" : `$${totalFee.toFixed(2)}`}
+          {fmtMoney(totalFee)}
         </Text>
       </Stack>
       <Stack gap={0} align="center">
@@ -672,7 +645,7 @@ function PositionAdvice({
           Close Now
         </Text>
         <Text size="xs" style={{ color: closeNowColor }}>
-          {mask(`$${closeNowPnl.toFixed(2)}`)}
+          {mask(fmtMoney(closeNowPnl))}
         </Text>
       </Stack>
       <Stack gap={0} align="center">
@@ -680,7 +653,7 @@ function PositionAdvice({
           Hold to Exp
         </Text>
         <Text size="xs" style={{ color: holdColor }}>
-          {mask(`$${totalCredit.toFixed(2)}`)}
+          {mask(fmtMoney(totalCredit))}
         </Text>
       </Stack>
     </Group>
@@ -697,7 +670,6 @@ function tqqqBaseIv(vxnPct: number | null): number | null {
 
 /** Modeled sale economics for one strike, or null when live IV isn't available yet. */
 function rowEconomics(
-  kind: "call" | "put",
   spot: number,
   strike: number,
   dte: number,
@@ -705,12 +677,10 @@ function rowEconomics(
 ): SaleEconomics | null {
   if (baseIv == null || spot <= 0 || strike <= 0 || dte <= 0) return null;
   const iv = ivFor(baseIv, strike / spot);
-  return kind === "call"
-    ? estimateCallSale(spot, strike, dte, iv, DIV_YIELD.TQQQ)
-    : estimatePutSale(spot, strike, dte, iv, DIV_YIELD.TQQQ);
+  return estimatePutSale(spot, strike, dte, iv, DIV_YIELD.TQQQ);
 }
 
-/** Yield/delta table cell shared by the calls and puts tables. */
+/** Modeled yield, delta and credit for selling one contract. */
 function YieldCell({ econ, style }: { econ: SaleEconomics | null; style?: CSSProperties }) {
   if (!econ) {
     return (
@@ -727,7 +697,7 @@ function YieldCell({ econ, style }: { econ: SaleEconomics | null; style?: CSSPro
           {econ.annualizedYieldPct.toFixed(1)}%
         </Text>
         <Text size="xs" c="dimmed" style={{ fontSize: 9 }}>
-          Δ{econ.delta.toFixed(2)}
+          Δ{econ.delta.toFixed(2)} · ${econ.premiumPerContract.toFixed(0)}
         </Text>
       </Stack>
     </Table.Td>
@@ -1100,9 +1070,15 @@ function PositionCells({
             />
           </Box>
           <Box style={{ display: "flex", justifyContent: "space-between" }}>
-            <Text size="xs" c="dimmed">
-              {pct.toFixed(0)}%
-            </Text>
+            {!isLong && pct >= 50 ? (
+              <Tooltip label="At least half the credit is earned" withArrow>
+                <Badge size="xs" color="teal" variant="filled" px={5}>{pct.toFixed(0)}%</Badge>
+              </Tooltip>
+            ) : (
+              <Text size="xs" c="dimmed">
+                {pct.toFixed(0)}%
+              </Text>
+            )}
             <Text size="xs" c="dimmed">
               of
             </Text>
@@ -1243,7 +1219,9 @@ function PutsTable({
               <Table.Th ta="right">Strike</Table.Th>
               <Table.Th ta="right">
                 <Tooltip
-                  label={`Modeled annualized return on collateral + delta for a ~${targetDte}-day sale, off live IV`}
+                  multiline
+                  w={240}
+                  label={`Modeled annualized return on collateral, delta, and credit per contract for a ~${targetDte}-day sale. Estimated from volatility, not a live quote`}
                   withArrow
                 >
                   <span style={{ cursor: "default", borderBottom: "1px dotted" }}>
@@ -1299,7 +1277,7 @@ function PutsTable({
                 const firstPos = row.positions[0] ?? null;
                 const firstKey = firstPos ? posKey(row.strike, firstPos.expiry) : "";
                 const firstExpanded = firstPos ? expandedKeys.has(firstKey) : false;
-                const econ = rowEconomics("put", spot, row.strike, targetDte, baseIv);
+                const econ = rowEconomics(spot, row.strike, targetDte, baseIv);
                 return (
                   <Fragment key={row.strike}>
                     {isItmBoundary && (
@@ -1319,14 +1297,26 @@ function PutsTable({
                           ? <IconChevronDown size={10} style={{ position: "absolute", left: 2, top: "50%", transform: "translateY(-50%)", color: "var(--mantine-color-dimmed)" }} />
                           : <IconChevronRight size={10} style={{ position: "absolute", left: 2, top: "50%", transform: "translateY(-50%)", color: "var(--mantine-color-dimmed)" }} />
                         )}
-                        {i === riskIdx && <IconPlayerPlayFilled size={8} style={{ position: "absolute", left: -2, top: "50%", transform: "translateY(-50%)", color: "rgba(239,68,68,1)" }} />}
-                        {i === avgIdx && i !== riskIdx && <IconPlayerPlayFilled size={8} style={{ position: "absolute", left: -2, top: "50%", transform: "translateY(-50%)", color: "rgba(255,255,255,0.6)" }} />}
-                        {i === avgIdx && i === riskIdx && <IconPlayerPlayFilled size={8} style={{ position: "absolute", left: -2, top: "50%", transform: "translateY(-50%)", color: "rgba(239,68,68,1)" }} />}
                         <Group gap={4}>
                           <Text size="xs" c={row.levelNums.length === 0 ? "dimmed" : undefined}>
                             {row.levelNums.length > 0 ? row.levelNums.join(", ") : "—"}
                           </Text>
                           {row.carryIn > 0 && <Text size="xs" c="dimmed">(+{row.carryIn})</Text>}
+                          {(i === riskIdx || i === avgIdx) && (
+                            <Tooltip
+                              withArrow
+                              label={
+                                i === riskIdx
+                                  ? "Where the price would be after a repeat of the worst recent week"
+                                  : "Where the price would be after an average weekly move down"
+                              }
+                            >
+                              <IconPlayerPlayFilled
+                                size={8}
+                                style={{ flexShrink: 0, transform: "rotate(180deg)", color: i === riskIdx ? "rgba(239,68,68,1)" : "rgba(255,255,255,0.6)" }}
+                              />
+                            </Tooltip>
+                          )}
                         </Group>
                       </Table.Td>
                       <Table.Td ta="right" style={firstPos && firstExpanded ? { borderTop: POSITION_BORDER } : undefined}>
@@ -1407,7 +1397,7 @@ function OptionsPageInner() {
   const isMobile = useMediaQuery("(max-width: 768px)");
 
   const searchParams = useSearchParams();
-  const testAlerts = searchParams.has("testalerts");
+  const testAlerts = searchParams.has("testAlerts");
 
   const putSafety = activeAccount?.settings.putSafetyLevels ?? 8;
 
@@ -1432,24 +1422,28 @@ function OptionsPageInner() {
   const baseIv = tqqqBaseIv(ivData?.vxnPct ?? null);
 
   // Target DTE used to model the Yield/Δ columns below.
-  const [targetDte, setTargetDte] = useState(7);
+  const [targetDte, setTargetDte] = useLocalStorage({ key: "options-target-dte", defaultValue: 7 });
+  const [chainDte] = useDebouncedValue(targetDte, 400);
 
   // Real listed TQQQ strikes near targetDte — snaps the modeled $0.50-grid
   // rows onto tradable contracts (TQQQ lists $1 strikes in some price bands).
-  const [listedStrikes, setListedStrikes] = useState<number[]>([]);
+  // Null while loading.
+  const [listed, setListed] = useState<{ strikes: number[]; expiry: string | null } | null>(null);
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      let next: { strikes: number[]; expiry: string | null } = { strikes: [], expiry: null };
       try {
-        const res = await fetch(`/api/schwab/chains?symbol=TQQQ&targetDte=${targetDte}`);
+        const res = await fetch(`/api/schwab/chains?symbol=TQQQ&targetDte=${chainDte}`);
         const json = await res.json();
-        if (!cancelled && res.ok && Array.isArray(json.strikes)) setListedStrikes(json.strikes);
+        if (res.ok && Array.isArray(json.strikes)) next = { strikes: json.strikes, expiry: json.expiry ?? null };
       } catch {
         // best-effort — rows fall back to the modeled $0.50 grid
       }
+      if (!cancelled) setListed(next);
     })();
     return () => { cancelled = true; };
-  }, [targetDte]);
+  }, [chainDte]);
 
   const handlePutSafety = (v: number) => {
     if (activeAccount)
@@ -1491,8 +1485,8 @@ function OptionsPageInner() {
     const levels = levelsSummary?.levels ?? [];
     const currentLevel = levelsSummary?.currentLevel ?? -1;
     if (levels.length === 0 || currentLevel < 0) return [];
-    return buildPutRows(levels, currentLevel, putSafety, puts, quote.price, listedStrikes);
-  }, [levelsSummary, putSafety, puts, quote.price, listedStrikes]);
+    return buildPutRows(levels, currentLevel, putSafety, puts, quote.price, listed?.strikes);
+  }, [levelsSummary, putSafety, puts, quote.price, listed]);
 
   const activeBalance = useMemo(
     () =>
@@ -1515,33 +1509,16 @@ function OptionsPageInner() {
 
   const { riskStrikePut, riskStrikeAvgPut } =
     useMemo(() => {
-      const { closes30, dates30, daysOfWeek30, price } = quote;
+      const { closes30, daysOfWeek30, price } = quote;
       if (closes30.length < 2 || price <= 0)
         return {
           riskStrikePut: null,
           riskStrikeAvgPut: null,
         };
-      const weekChunks: { x1: string; x2: string }[] = [];
-      let ws = 0;
-      for (let i = 1; i < dates30.length; i++) {
-        if (daysOfWeek30[i] === 1) {
-          weekChunks.push({ x1: dates30[ws], x2: dates30[i - 1] });
-          ws = i;
-        }
-      }
-      if (ws < dates30.length)
-        weekChunks.push({ x1: dates30[ws], x2: dates30[dates30.length - 1] });
-      const moves = weekChunks.map(
-        (c) =>
-          closes30[dates30.indexOf(c.x2)] - closes30[dates30.indexOf(c.x1)],
-      );
-      const maxDown = moves.length ? Math.min(...moves) : 0;
-      const avgAbs = moves.length
-        ? moves.reduce((s, m) => s + Math.abs(m), 0) / moves.length
-        : 0;
+      const moves = weeklyMoves(closes30, daysOfWeek30);
       return {
-        riskStrikePut: price + maxDown,
-        riskStrikeAvgPut: price - avgAbs,
+        riskStrikePut: price + Math.min(0, ...moves),
+        riskStrikeAvgPut: price - moves.reduce((sum, m) => sum + Math.abs(m), 0) / moves.length,
       };
     }, [quote]);
 
@@ -1608,41 +1585,25 @@ function OptionsPageInner() {
     </Group>
   );
 
-  if (isMobile) {
-    return (
-      <Stack gap="md">
-        <Text fw={700} size="xl">
-          Options
-        </Text>
-        <DayChangeBanner
-          closes30={quote.closes30}
-          dates30={quote.dates30}
-          daysOfWeek30={quote.daysOfWeek30}
-          loading={quote.loading}
-        />
-        <EventCalendarBanner />
-        <Group justify="space-between" align="center">
-          <IvRankBanner ivRank={ivData?.ivRank ?? null} loading={ivLoading} />
-          {dteControl}
-        </Group>
-        <PutsTable
-          rows={putRows}
-          color={color}
-          safetyLevels={putSafety}
-          onSafetyChange={handlePutSafety}
-          privacyMode={privacyMode}
-          totalValue={putsTotalValue}
-          availableCash={putsAvailableCash}
-          btoPositions={putBtoPositions}
-          riskStrike={riskStrikePut}
-          riskStrikeAvg={riskStrikeAvgPut}
-          spot={quote.price}
-          baseIv={baseIv}
-          targetDte={targetDte}
-        />
-      </Stack>
-    );
-  }
+  const putsTable = (
+    // Keyed so opened rows don't carry over to another account
+    <PutsTable
+      key={activeAccount?.accountNumber}
+      rows={putRows}
+      color={color}
+      safetyLevels={putSafety}
+      onSafetyChange={handlePutSafety}
+      privacyMode={privacyMode}
+      totalValue={putsTotalValue}
+      availableCash={putsAvailableCash}
+      btoPositions={putBtoPositions}
+      riskStrike={riskStrikePut}
+      riskStrikeAvg={riskStrikeAvgPut}
+      spot={quote.price}
+      baseIv={baseIv}
+      targetDte={targetDte}
+    />
+  );
 
   return (
     <Stack gap="md">
@@ -1656,31 +1617,28 @@ function OptionsPageInner() {
         loading={quote.loading}
       />
       <EventCalendarBanner />
-      <Group justify="space-between" align="center">
-        <IvRankBanner ivRank={ivData?.ivRank ?? null} loading={ivLoading} />
-        {dteControl}
-      </Group>
-      <Paper
-        p="md"
-        radius={CARD_RADIUS}
-        style={{ background: "var(--mantine-color-dark-7)" }}
-      >
-        <PutsTable
-          rows={putRows}
-          color={color}
-          safetyLevels={putSafety}
-          onSafetyChange={handlePutSafety}
-          privacyMode={privacyMode}
-          totalValue={putsTotalValue}
-          availableCash={putsAvailableCash}
-          btoPositions={putBtoPositions}
-          riskStrike={riskStrikePut}
-          riskStrikeAvg={riskStrikeAvgPut}
-          spot={quote.price}
-          baseIv={baseIv}
-          targetDte={targetDte}
-        />
-      </Paper>
+      <Stack gap={4}>
+        <Group justify="space-between" align="center">
+          <IvRankBanner ivRank={ivData?.ivRank ?? null} loading={ivLoading} />
+          {dteControl}
+        </Group>
+        {listed && (
+          <Text size="xs" c="dimmed" ta="right">
+            {listed.expiry
+              ? `Strikes listed for ${fmtDateKey(listed.expiry)} (${daysUntil(listed.expiry)} days)`
+              : "Couldn't load listed strikes, so some strikes below may not exist"}
+          </Text>
+        )}
+      </Stack>
+      {isMobile ? putsTable : (
+        <Paper
+          p="md"
+          radius={CARD_RADIUS}
+          style={{ background: "var(--mantine-color-dark-7)" }}
+        >
+          {putsTable}
+        </Paper>
+      )}
     </Stack>
   );
 }

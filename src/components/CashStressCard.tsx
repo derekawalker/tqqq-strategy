@@ -52,8 +52,9 @@ export function CashStressCard() {
             multiline
             w={260}
             radius="xs"
+            events={{ hover: true, focus: true, touch: true }}
           >
-            <IconInfoCircle size={13} style={{ color: "var(--mantine-color-dimmed)", cursor: "default", marginTop: 1 }} />
+            <IconInfoCircle size={13} onClick={(e) => e.stopPropagation()} style={{ color: "var(--mantine-color-dimmed)", cursor: "default", marginTop: 1 }} />
           </Tooltip>
         </Group>
         <Text fw={700} style={{ fontSize: "1.75rem", lineHeight: 1, color: headlineColor }}>

@@ -1,6 +1,5 @@
 /**
- * Per-strike economics for the option-selling ladder (covered calls / cash-
- * secured puts): modeled premium, delta, and annualized yield for a
+ * Per-strike economics for the cash-secured-put ladder: modeled premium, delta, and annualized yield for a
  * hypothetical sale at a target DTE. Turns the strike grid from "here's
  * where you *could* sell" into "here's what's actually paying today."
  *
@@ -9,7 +8,7 @@
  * here matches every other modeled premium in the app.
  */
 
-import { bsPutGreeks, bsCallGreeks } from "./blackScholes";
+import { bsPutGreeks } from "./blackScholes";
 
 /** Annualized yield (%) at/above which a sale is flagged as attractive. */
 export const GOOD_SALE_YIELD_PCT = 15;
@@ -28,7 +27,7 @@ export interface SaleEconomics {
   premiumPerContract: number;
   /** Absolute delta (assignment-probability proxy). */
   delta: number;
-  /** Annualized return on the relevant basis (shares for calls, collateral for puts), as a percent. */
+  /** Annualized return on collateral, as a percent. */
   annualizedYieldPct: number;
   /** True when yield clears the threshold at an acceptable (not-too-high) delta. */
   goodSale: boolean;
@@ -52,21 +51,6 @@ function toSaleEconomics(
 }
 
 /**
- * Covered-call economics for a hypothetical sale at `strike`, `dte` days out.
- * Yield is annualized return on the underlying shares (yield-on-shares).
- */
-export function estimateCallSale(
-  spot: number,
-  strike: number,
-  dte: number,
-  iv: number,
-  div = 0,
-): SaleEconomics {
-  const g = bsCallGreeks(spot, strike, dte / 365, iv, RISK_FREE, div);
-  return toSaleEconomics(g.price, g.delta, spot, dte);
-}
-
-/**
  * Cash-secured-put economics for a hypothetical sale at `strike`, `dte` days
  * out. Yield is annualized return on collateral (strike × 100).
  */
@@ -79,4 +63,14 @@ export function estimatePutSale(
 ): SaleEconomics {
   const g = bsPutGreeks(spot, strike, dte / 365, iv, RISK_FREE, div);
   return toSaleEconomics(g.price, g.delta, strike, dte);
+}
+
+/**
+ * Estimated cost to buy back sold contracts at `price` per share. tastytrade charges no commission
+ * to close, only about $0.12 a contract in clearing and regulatory fees. Schwab charges $0.65, or
+ * nothing at $0.05 and under.
+ */
+export function feeToClose(broker: "schwab" | "tastytrade", contracts: number, price: number): number {
+  if (broker === "tastytrade") return contracts * 0.12;
+  return price <= 0.05 ? 0 : contracts * 0.65;
 }

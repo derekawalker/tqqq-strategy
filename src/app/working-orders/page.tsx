@@ -18,7 +18,6 @@ import {
   Code,
   Button,
   CopyButton,
-  Alert,
   Progress,
 } from "@mantine/core";
 import {
@@ -70,6 +69,8 @@ interface LevelRow {
   sells: number;
   /** Share counts of this level's orders that differ from the level's own. */
   offSizeShares?: number[];
+  /** Rows run from the lowest price down the page to the highest, so the deepest level is on top. */
+  sortPrice: number;
 }
 
 function buildTosText(
@@ -137,6 +138,7 @@ function WorkingOrders() {
   const isMobile = useMediaQuery("(max-width: 768px)");
   const [tosModal, setTosModal] = useState<{ text: string } | null>(null);
   const [orderLoading, setOrderLoading] = useState(false);
+  const [queueSent, setQueueSent] = useState(0);
   const isTastytrade = activeAccount?.broker === "tastytrade";
 
   const [queuedPlaceOrders, setQueuedPlaceOrders] = useState<QueuedOrder[]>([]);
@@ -148,29 +150,12 @@ function WorkingOrders() {
   const isCancelOrderQueued = (orderId: string) =>
     queuedCancelOrders.some((o) => o.orderId === orderId);
 
-  const [cancelConfirm, setCancelConfirm] = useState<{
-    orderId: string;
-    accountNumber: string;
-    side: "BUY" | "SELL";
-    shares: number;
-    price: number;
-  } | null>(null);
   const [queueErrors, setQueueErrors] = useState<string[]>([]);
-
-  const confirmCancel = () => {
-    if (!cancelConfirm) return;
-    setQueuedCancelOrders((prev) => [...prev, cancelConfirm]);
-    setCancelConfirm(null);
-  };
 
   // Every way to start an order goes through these. Out-of-date orders on screen could mean
   // placing one twice or cancelling one that's gone, so they do nothing until data is live.
   const openTosModal = (modal: { text: string }) => {
     if (dataIsLive) setTosModal(modal);
-  };
-
-  const openCancelConfirm = (order: QueuedCancel) => {
-    if (dataIsLive) setCancelConfirm(order);
   };
 
   const directQueueOrder = (side: "BUY" | "SELL", shares: number, price: number) => {
@@ -185,8 +170,9 @@ function WorkingOrders() {
 
   const submitQueue = async () => {
     if (!activeAccount || !dataIsLive) return;
+    setQueueSent(0);
     setOrderLoading(true);
-    const { done, errors } = await submitOrderQueue(queuedCancelOrders, queuedPlaceOrders);
+    const { done, errors } = await submitOrderQueue(queuedCancelOrders, queuedPlaceOrders, setQueueSent);
     // Refresh even when everything failed: the open orders on screen may be why.
     tickRefresh();
     // Keep any failures queued for retry; drop the ones that succeeded.
@@ -232,6 +218,13 @@ function WorkingOrders() {
     });
 
   const rows = useMemo<LevelRow[]>(() => {
+    // Where orders matching no level belong among the levels
+    const priceOf = (shares: number) =>
+      Math.min(
+        ...workingOrders
+          .filter((o) => o.shares === shares && (!levelsSummary || matchOrder(levelsSummary.levels, o.side, o.shares, o.limitPrice) < 0))
+          .map((o) => o.limitPrice),
+      );
     if (!levelsSummary) {
       // No settings — show orders without level matching
       const counts = new Map<number, { buys: number; sells: number }>();
@@ -247,10 +240,11 @@ function WorkingOrders() {
           shares,
           buyPrice: null,
           sellPrice: null,
+          sortPrice: priceOf(shares),
           ...c,
         }),
       );
-      rows.sort((a, b) => a.shares - b.shares || b.levelIndex - a.levelIndex);
+      rows.sort((a, b) => a.sortPrice - b.sortPrice);
       return rows;
     }
 
@@ -278,6 +272,7 @@ function WorkingOrders() {
         shares: level.shares,
         buyPrice: level.buyPrice,
         sellPrice: level.sellPrice,
+        sortPrice: level.buyPrice,
         buys: c.buys,
         sells: c.sells,
         offSizeShares: [...(offSize.get(i) ?? [])],
@@ -290,11 +285,12 @@ function WorkingOrders() {
         shares,
         buyPrice: null,
         sellPrice: null,
+        sortPrice: priceOf(shares),
         ...c,
       });
     }
 
-    rows.sort((a, b) => a.shares - b.shares || b.levelIndex - a.levelIndex);
+    rows.sort((a, b) => a.sortPrice - b.sortPrice);
     return rows;
   }, [workingOrders, levelsSummary, bufferSize]);
 
@@ -310,6 +306,47 @@ function WorkingOrders() {
   };
 
   const mask = createMask(privacyMode);
+
+  const ordersInRow = (side: "BUY" | "SELL", row: LevelRow) =>
+    workingOrders.filter((o) => o.side === side && orderInRow(o, row));
+
+  /** A row's open orders: a count on Schwab, and on tastytrade one badge per order to cancel it with. */
+  const orderBadges = (side: "BUY" | "SELL", row: LevelRow) => {
+    const color = side === "BUY" ? "teal" : "red";
+    if (!isTastytrade) return <Text size="sm" c={color}>{side === "BUY" ? row.buys : row.sells}</Text>;
+    return ordersInRow(side, row).map((order) => {
+      const orderId = String(order.orderId);
+      const isQueued = isCancelOrderQueued(orderId);
+      return (
+        <Tooltip
+          key={orderId}
+          label={isQueued ? "Queued for cancellation" : `Cancel ${side} ${mask(fmt(order.shares, 0))} @ ${mask(`$${fmt(order.limitPrice)}`)}`}
+        >
+          <Badge
+            variant="outline"
+            size="md"
+            fw={700}
+            color={isQueued ? "orange" : color}
+            style={{ cursor: "pointer", ...(isMobile ? { paddingInline: 8 } : {}) }}
+            leftSection={isQueued ? <IconClock size={12} /> : undefined}
+            onClick={() =>
+              !isQueued && directQueueCancel(orderId, order.accountNumber, side, order.shares, order.limitPrice)
+            }
+          >
+            1
+          </Badge>
+        </Tooltip>
+      );
+    });
+  };
+
+  /** The level's price, or for orders matching no level, the prices they were placed at. */
+  const rowPrice = (side: "BUY" | "SELL", row: LevelRow) => {
+    const price = side === "BUY" ? row.buyPrice : row.sellPrice;
+    if (price != null) return mask(`$${fmt(price)}`);
+    const prices = new Set(ordersInRow(side, row).map((o) => o.limitPrice));
+    return [...prices].map((v) => mask(`$${fmt(v)}`)).join(", ") || "—";
+  };
 
   // Level 0 of the grid that takes over once the current level 0 sells and the ladder
   // goes flat: anchored just above that sell price, sized from the account's current value.
@@ -409,15 +446,7 @@ function WorkingOrders() {
     );
   }
 
-  if (rows.length === 0) {
-    return (
-      <Center h={200}>
-        <Text c="dimmed" size="sm">
-          No working orders.
-        </Text>
-      </Center>
-    );
-  }
+  const tosFirst = tosModal?.text.startsWith("SELL") ? "sell" : "buy";
 
   return (
     <div
@@ -435,6 +464,9 @@ function WorkingOrders() {
         size="lg"
       >
         <Stack gap="md">
+          <Text size="sm">
+            The {tosFirst} goes in first. Each order after it is sent when the one above it fills.
+          </Text>
           <Code
             block
             style={{
@@ -461,42 +493,6 @@ function WorkingOrders() {
         </Stack>
       </Modal>
 
-      <Modal
-        opened={cancelConfirm !== null}
-        onClose={() => setCancelConfirm(null)}
-        title="Cancel Order"
-        size="sm"
-      >
-        <Stack gap="md">
-          {cancelConfirm && (
-            <Text size="sm">
-              Cancel{" "}
-              <Text
-                span
-                fw={700}
-                c={cancelConfirm.side === "BUY" ? "teal" : "red"}
-              >
-                {cancelConfirm.side}
-              </Text>{" "}
-              {fmt(cancelConfirm.shares, 0)} TQQQ @ ${fmt(cancelConfirm.price)}?
-            </Text>
-          )}
-          {(queuedPlaceOrders.length > 0 || queuedCancelOrders.length > 0) && (
-            <Alert color="blue" variant="light">
-              Queue: {queuedCancelOrders.length} to cancel, {queuedPlaceOrders.length} to place
-            </Alert>
-          )}
-          <Group justify="flex-end">
-            <Button color="red" onClick={() => {
-              confirmCancel();
-              setCancelConfirm(null);
-            }}>
-              Add to Queue
-            </Button>
-          </Group>
-        </Stack>
-      </Modal>
-
       <Stack gap="md">
         <Group justify="space-between" wrap="nowrap" align="flex-end">
           <Group gap="xs" align="center">
@@ -504,7 +500,7 @@ function WorkingOrders() {
               Working Orders
             </Text>
           </Group>
-          <Group wrap="nowrap" align="flex-end" gap="md">
+          {activeAccount && <Group wrap="nowrap" align="flex-end" gap="md">
             <Group wrap="nowrap" align="flex-end" gap="xs">
               {!isTastytrade && (
                 <NumberInput
@@ -529,12 +525,14 @@ function WorkingOrders() {
                 size="xs"
               />
             </Group>
-          </Group>
+          </Group>}
         </Group>
 
-
-
-        <ScrollArea>
+        {rows.length === 0 ? (
+          <Center h={200}>
+            <Text c="dimmed" size="sm">No working orders.</Text>
+          </Center>
+        ) : <ScrollArea>
           <Table style={dataIsLive ? undefined : { pointerEvents: "none", opacity: 0.6 }}>
             <Table.Thead>
               <Table.Tr>
@@ -594,7 +592,7 @@ function WorkingOrders() {
                             </Table.Td>
                             <Table.Td ta="center">
                               <Text size="sm" c="dimmed">
-                                {fmt(topLevel.shares, 0)}
+                                {mask(fmt(topLevel.shares, 0))}
                               </Text>
                             </Table.Td>
                             <Table.Td ta="center">
@@ -805,7 +803,7 @@ function WorkingOrders() {
                               )}
                               {hasDuplicate && (
                                 <Tooltip
-                                  label="Duplicate WORKING orders detected on this level"
+                                  label="More than one open order for the same trade on this level"
                                   withArrow
                                 >
                                   <IconCopy
@@ -821,14 +819,14 @@ function WorkingOrders() {
                             </Group>
                           </Table.Td>
                           <Table.Td ta="center">
-                            <Text size="sm">{fmt(row.shares, 0)}</Text>
+                            <Text size="sm">{mask(fmt(row.shares, 0))}</Text>
                             {row.offSizeShares && row.offSizeShares.length > 0 && (
                               <Tooltip
                                 label="Open orders on this level have a different quantity than the level now calls for"
                                 withArrow
                               >
                                 <Text size="xs" c="orange" style={{ cursor: "default" }}>
-                                  open: {row.offSizeShares.map((n) => fmt(n, 0)).join(", ")}
+                                  open: {row.offSizeShares.map((n) => mask(fmt(n, 0))).join(", ")}
                                 </Text>
                               </Tooltip>
                             )}
@@ -870,48 +868,8 @@ function WorkingOrders() {
                                   {row.buys}
                                 </Badge>
                               ) : row.buys > 0 ? (
-                                (() => {
-                                  const order = isTastytrade
-                                    ? workingOrders.find(
-                                        (o) =>
-                                          o.side === "BUY" &&
-                                          orderInRow(o, row),
-                                      )
-                                    : null;
-                                  const isQueued = order ? isCancelOrderQueued(String(order.orderId)) : false;
-                                  return order ? (
-                                    <Tooltip label={isQueued ? "Queued for cancellation" : "Click to queue cancellation"}>
-                                      <Badge
-                                        variant="outline"
-                                        size="md"
-                                        fw={700}
-                                        color={isQueued ? "orange" : "teal"}
-                                        style={{
-                                          cursor: "pointer",
-                                          ...(isMobile ? { paddingInline: 8 } : {}),
-                                        }}
-                                        leftSection={isQueued ? <IconClock size={12} /> : undefined}
-                                        onClick={() =>
-                                          !isQueued &&
-                                          (isTastytrade
-                                            ? directQueueCancel(String(order.orderId), order.accountNumber, order.side, order.shares, order.limitPrice)
-                                            : openCancelConfirm({
-                                                orderId: String(order.orderId),
-                                                accountNumber: order.accountNumber,
-                                                side: order.side,
-                                                shares: order.shares,
-                                                price: order.limitPrice,
-                                              }))
-                                        }
-                                      >
-                                        {row.buys}
-                                      </Badge>
-                                    </Tooltip>
-                                  ) : (
-                                    <Text size="sm" c="teal">{row.buys}</Text>
-                                  );
-                                })()
-                              ) : buyColVisible ? (
+                                orderBadges("BUY", row)
+                              ) : buyColVisible && row.buyPrice != null ? (
                                 (() => {
                                   const isQueued = row.buyPrice != null && isPlaceOrderQueued("BUY", row.shares, row.buyPrice);
                                   return (
@@ -1000,48 +958,8 @@ function WorkingOrders() {
                                   {row.sells}
                                 </Badge>
                               ) : row.sells > 0 ? (
-                                (() => {
-                                  const order = isTastytrade
-                                    ? workingOrders.find(
-                                        (o) =>
-                                          o.side === "SELL" &&
-                                          orderInRow(o, row),
-                                      )
-                                    : null;
-                                  const isQueued = order ? isCancelOrderQueued(String(order.orderId)) : false;
-                                  return order ? (
-                                    <Tooltip label={isQueued ? "Queued for cancellation" : "Click to queue cancellation"}>
-                                      <Badge
-                                        variant="outline"
-                                        size="md"
-                                        fw={700}
-                                        color={isQueued ? "orange" : "red"}
-                                        style={{
-                                          cursor: "pointer",
-                                          ...(isMobile ? { paddingInline: 8 } : {}),
-                                        }}
-                                        leftSection={isQueued ? <IconClock size={12} /> : undefined}
-                                        onClick={() =>
-                                          !isQueued &&
-                                          (isTastytrade
-                                            ? directQueueCancel(String(order.orderId), order.accountNumber, order.side, order.shares, order.limitPrice)
-                                            : openCancelConfirm({
-                                                orderId: String(order.orderId),
-                                                accountNumber: order.accountNumber,
-                                                side: order.side,
-                                                shares: order.shares,
-                                                price: order.limitPrice,
-                                              }))
-                                        }
-                                      >
-                                        {row.sells}
-                                      </Badge>
-                                    </Tooltip>
-                                  ) : (
-                                    <Text size="sm" c="red">{row.sells}</Text>
-                                  );
-                                })()
-                              ) : sellColVisible ? (
+                                orderBadges("SELL", row)
+                              ) : sellColVisible && row.sellPrice != null ? (
                                 (() => {
                                   const isQueued = row.sellPrice != null && isPlaceOrderQueued("SELL", row.shares, row.sellPrice);
                                   return (
@@ -1095,16 +1013,12 @@ function WorkingOrders() {
                           </Table.Td>
                           <Table.Td ta="center">
                             <Text size="sm" c="dimmed">
-                              {row.buyPrice != null
-                                ? mask(`$${fmt(row.buyPrice)}`)
-                                : "—"}
+                              {rowPrice("BUY", row)}
                             </Text>
                           </Table.Td>
                           <Table.Td ta="center">
                             <Text size="sm" c="dimmed">
-                              {row.sellPrice != null
-                                ? mask(`$${fmt(row.sellPrice)}`)
-                                : "—"}
+                              {rowPrice("SELL", row)}
                             </Text>
                           </Table.Td>
                           <Table.Td ta="center" className="hide-mobile">
@@ -1140,7 +1054,7 @@ function WorkingOrders() {
                           >
                             <Table.Td ta="center">
                               <Tooltip
-                                label={`Next grid's level 0 — sized from the $${fmt(balance?.totalValue ?? 0, 0)} account value, anchored $0.10 above level 0's sell price`}
+                                label={`Next grid's level 0 — sized from the ${mask(`$${fmt(balance?.totalValue ?? 0, 0)}`)} account value, anchored $0.10 above level 0's sell price`}
                                 withArrow
                                 multiline
                                 w={220}
@@ -1226,7 +1140,7 @@ function WorkingOrders() {
               })()}
             </Table.Tbody>
           </Table>
-        </ScrollArea>
+        </ScrollArea>}
       </Stack>
 
       {isTastytrade && (
@@ -1235,6 +1149,8 @@ function WorkingOrders() {
           onClear={() => { setQueuedPlaceOrders([]); setQueuedCancelOrders([]); }}
           onSubmit={submitQueue}
           submitting={orderLoading}
+          sent={queueSent}
+          buyingPower={balance?.cashAvailableForTrading ?? null}
           disabled={!dataIsLive}
           failures={queueErrors}
         />

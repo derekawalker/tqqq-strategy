@@ -22,6 +22,7 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from "recharts";
+import { DatePickerInput } from "@mantine/dates";
 import { useMantineTheme } from "@mantine/core";
 import { useApp } from "@/lib/context/AppContext";
 import { useAccountColor } from "@/lib/hooks/useAccountColor";
@@ -30,7 +31,7 @@ import { levelOfFill } from "@/lib/levels";
 import { useCardBg } from "@/lib/hooks/useCardBg";
 import { CARD_RADIUS } from "@/lib/cardStyles";
 import type { FilledOrder } from "@/lib/schwab/parse";
-import { createMask, fmt, fmtTime, toDateKey, fmtDateKey } from "@/lib/format";
+import { createMask, fmt, fmtTime, toDateKey } from "@/lib/format";
 
 
 interface ChartPoint {
@@ -108,13 +109,21 @@ function DayChart({ dayOrders, color, mask }: { dayOrders: FilledOrder[]; color:
     );
   }
 
+  // A lone fill (or fills at one price) has no spread of its own to scale to
+  const times = chartData.map((d) => d.timeMs);
+  const prices = chartData.map((d) => d.price);
+  const [t0, t1] = [Math.min(...times), Math.max(...times)];
+  const [p0, p1] = [Math.min(...prices), Math.max(...prices)];
+  const timePad = t0 === t1 ? 30 * 60_000 : 0;
+  const pricePad = p0 === p1 ? 0.5 : (p1 - p0) * 0.1;
+
   return (
     <ResponsiveContainer width="100%" height={160}>
       <LineChart data={chartData} margin={{ top: 16, right: 24, left: 8, bottom: 18 }}>
         <XAxis
           dataKey="timeMs"
           type="number"
-          domain={["dataMin", "dataMax"]}
+          domain={[t0 - timePad, t1 + timePad]}
           tickFormatter={(ms) => new Date(ms).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}
           tick={{ fontSize: 11, fill: "var(--mantine-color-dimmed)" }}
           axisLine={{ stroke: gridColor }}
@@ -122,7 +131,7 @@ function DayChart({ dayOrders, color, mask }: { dayOrders: FilledOrder[]; color:
           scale="time"
         />
         <YAxis
-          domain={["auto", "auto"]}
+          domain={[p0 - pricePad, p1 + pricePad]}
           tickFormatter={(v) => mask(`$${v.toFixed(2)}`)}
           tick={{ fontSize: 11, fill: "var(--mantine-color-dimmed)" }}
           axisLine={false}
@@ -176,6 +185,15 @@ export default function FilledOrdersPage() {
     return filledOrders.filter((o) => toDateKey(new Date(o.time)) === effectiveDate);
   }, [filledOrders, effectiveDate]);
 
+  const daySummary = (["BUY", "SELL"] as const).map((side) => {
+    const orders = dayOrders.filter((o) => o.side === side);
+    return {
+      side,
+      count: orders.length,
+      shares: orders.reduce((s, o) => s + o.shares, 0),
+      total: orders.reduce((s, o) => s + o.total, 0),
+    };
+  });
 
   const color = useAccountColor();
   const bg = useCardBg(color);
@@ -190,7 +208,21 @@ export default function FilledOrdersPage() {
           <ActionIcon size="sm" variant="light" color="gray" disabled={!canBack} onClick={() => setSelectedDate(availableDates[currentIdx - 1])}>
             <IconChevronLeft size={14} />
           </ActionIcon>
-          <Text size="sm" w={60} ta="center">{effectiveDate ? fmtDateKey(effectiveDate) : "—"}</Text>
+          <DatePickerInput
+            aria-label="Date"
+            size="xs"
+            w={92}
+            variant="unstyled"
+            valueFormat="M/D/YY"
+            placeholder="—"
+            value={effectiveDate}
+            onChange={setSelectedDate}
+            minDate={availableDates[0]}
+            maxDate={availableDates[availableDates.length - 1]}
+            excludeDate={(d) => !availableDates.includes(d)}
+            disabled={availableDates.length === 0}
+            styles={{ input: { textAlign: "center", fontSize: "var(--mantine-font-size-sm)" } }}
+          />
           <ActionIcon size="sm" variant="light" color="gray" disabled={!canForward} onClick={() => setSelectedDate(availableDates[currentIdx + 1])}>
             <IconChevronRight size={14} />
           </ActionIcon>
@@ -207,12 +239,25 @@ export default function FilledOrdersPage() {
         </Paper>
       )}
 
+      {!loading && dayOrders.length > 0 && (
+        <Group gap="lg" justify="center">
+          {daySummary.filter((s) => s.count > 0).map((s) => (
+            <Text key={s.side} size="sm" c="dimmed">
+              <Text span c={s.side === "BUY" ? "teal" : "red"} fw={600}>
+                {s.count} {s.side === "BUY" ? "buy" : "sell"}{s.count === 1 ? "" : "s"}
+              </Text>
+              {" · "}{mask(fmt(s.shares, 0))} shares · {mask(`$${fmt(s.total)}`)}
+            </Text>
+          ))}
+        </Group>
+      )}
+
       {loading ? (
         <Table>
           <Table.Thead>
             <Table.Tr>
               {["Time", "Side", "Shares", "Level", "Fill Price", "Total"].map((col) => (
-                <Table.Th key={col}><Skeleton height={11} width={col.length * 6.5} radius="sm" /></Table.Th>
+                <Table.Th key={col} className={col === "Total" ? "hide-mobile" : undefined}><Skeleton height={11} width={col.length * 6.5} radius="sm" /></Table.Th>
               ))}
             </Table.Tr>
           </Table.Thead>
