@@ -28,6 +28,45 @@ export function matchLevel(levels: Level[], side: "BUY" | "SELL", shares: number
   return best;
 }
 
+/** Order limits are the level's price rounded to the cent; allow a cent of slack. */
+const ORDER_PRICE_TOLERANCE = 0.011;
+
+/** How many level steps an off-grid order may sit from the level its share count names. */
+const MAX_SHARE_MATCH_STEPS = 3;
+
+/**
+ * Match by price first, then share count. An order resting at a level's own price belongs to
+ * that level whatever its size: changing the starting cash resizes every level but leaves
+ * prices alone, so orders placed before the change carry the old share counts (which may
+ * even equal some other level's new count). Only when no level sits at the order's price,
+ * e.g. after re-anchoring the grid, does the share count decide.
+ */
+function matchPriceThenShares(levels: Level[], side: "BUY" | "SELL", shares: number, price: number): number {
+  let best = -1;
+  let bestDiff = ORDER_PRICE_TOLERANCE;
+  for (let i = 0; i < levels.length; i++) {
+    const diff = Math.abs((side === "BUY" ? levels[i].buyPrice : levels[i].sellPrice) - price);
+    if (diff < bestDiff) {
+      best = i;
+      bestDiff = diff;
+    }
+  }
+  return best !== -1 ? best : matchLevel(levels, side, shares, price);
+}
+
+/**
+ * Match a working order to its level, or -1. Unlike a fill, an open order says exactly where
+ * it will execute, so a share-count match far from its price is a coincidence: accepting it
+ * would put a $53 order on a $30 level and drag the "next level" row down with it.
+ */
+export function matchOrder(levels: Level[], side: "BUY" | "SELL", shares: number, price: number): number {
+  const idx = matchPriceThenShares(levels, side, shares, price);
+  if (idx === -1 || levels.length < 2) return idx;
+  const step = levels[0].buyPrice - levels[1].buyPrice;
+  const levelPrice = side === "BUY" ? levels[idx].buyPrice : levels[idx].sellPrice;
+  return Math.abs(levelPrice - price) <= step * MAX_SHARE_MATCH_STEPS ? idx : -1;
+}
+
 /**
  * The level the current price sits in: the one with the highest buy price at or
  * below `price`. Buy prices step by 1% of the initial lot price but each sell is only
@@ -47,12 +86,13 @@ export interface LevelOrderCounts {
   byLevel: Map<number, { buys: number; sells: number }>;
   /** Counts keyed by share count for orders that matched no level. */
   unmatched: Map<number, { buys: number; sells: number }>;
+  /** Order share counts that differ from their level's, keyed by level index. */
+  offSize: Map<number, Set<number>>;
 }
 
 /**
  * Bucket working orders per level. Each order is assigned to exactly one level —
- * the one with the matching share count whose buy/sell price is closest to the
- * order's limit price — so two levels that happen to share a share count don't
+ * see matchOrder — so two levels that happen to share a share count don't
  * both claim the same order.
  */
 export function countOrdersByLevel(
@@ -61,8 +101,12 @@ export function countOrdersByLevel(
 ): LevelOrderCounts {
   const byLevel = new Map<number, { buys: number; sells: number }>();
   const unmatched = new Map<number, { buys: number; sells: number }>();
+  const offSize = new Map<number, Set<number>>();
   for (const o of orders) {
-    const idx = matchLevel(levels, o.side, o.shares, o.limitPrice);
+    const idx = matchOrder(levels, o.side, o.shares, o.limitPrice);
+    if (idx !== -1 && levels[idx].shares !== o.shares) {
+      offSize.set(idx, (offSize.get(idx) ?? new Set<number>()).add(o.shares));
+    }
     const map = idx === -1 ? unmatched : byLevel;
     const key = idx === -1 ? o.shares : idx;
     const c = map.get(key) ?? { buys: 0, sells: 0 };
@@ -70,7 +114,7 @@ export function countOrdersByLevel(
     else c.sells++;
     map.set(key, c);
   }
-  return { byLevel, unmatched };
+  return { byLevel, unmatched, offSize };
 }
 
 export interface FillOrder {
@@ -83,10 +127,12 @@ export interface FillOrder {
 /**
  * Match a fill to its level. Prefers the order's limit price, which is the level's own
  * price: a limit that fills with price improvement (a gap through several levels at the
- * open) can execute nearer a neighbouring level with the same share count.
+ * open) can execute nearer a neighbouring level with the same share count. Price comes
+ * before share count (see matchPriceThenShares) so lots bought before a starting-cash change stay on
+ * the level they were bought at instead of jumping to a deeper one with that share count.
  */
 export function matchFill(levels: Level[], o: FillOrder): number {
-  return matchLevel(levels, o.side, o.shares, o.limitPrice ?? o.fillPrice);
+  return matchPriceThenShares(levels, o.side, o.shares, o.limitPrice ?? o.fillPrice);
 }
 
 /**

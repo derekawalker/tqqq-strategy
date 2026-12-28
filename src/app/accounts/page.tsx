@@ -16,7 +16,7 @@ import { useApp } from "@/lib/context/AppContext";
 import type { Account } from "@/lib/context/AppContext";
 import type { FilledOrder, WorkingOrder } from "@/lib/schwab/parse";
 import type { AccountBalance } from "@/app/api/schwab/data/route";
-import { computeLevels, computeCurrentLevel, matchFill, matchLevel } from "@/lib/levels";
+import { computeLevels, computeCurrentLevel, matchFill, matchOrder } from "@/lib/levels";
 import { computeAccountGain } from "@/lib/accountGain";
 import type { Level } from "@/lib/levels";
 import { fmt, createMask, toDateKey } from "@/lib/format";
@@ -108,7 +108,7 @@ function buildPendingBuyCost(
   // Each level counts once even with duplicate orders on it.
   const pendingIndices = new Set<number>();
   for (const o of accountBuys) {
-    const idx = matchLevel(levels, "BUY", o.shares, o.limitPrice);
+    const idx = matchOrder(levels, "BUY", o.shares, o.limitPrice);
     if (idx >= 0 && !ownedLevels.has(idx)) pendingIndices.add(idx);
   }
 

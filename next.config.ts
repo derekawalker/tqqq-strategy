@@ -2,6 +2,8 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   allowedDevOrigins: ["127.0.0.1"],
+  // Without this, a stray lockfile in a parent folder makes Next treat that folder as the root
+  turbopack: { root: __dirname },
   async headers() {
     return [
       {

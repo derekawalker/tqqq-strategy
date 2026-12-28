@@ -11,7 +11,7 @@ import SettingsModal from "@/components/SettingsModal";
 import { SideNav, BottomNav } from "@/components/AppNav";
 import { useApp } from "@/lib/context/AppContext";
 import { useLevels } from "@/lib/hooks/useLevels";
-import { countOrdersByLevel, matchLevel } from "@/lib/levels";
+import { countOrdersByLevel, matchOrder } from "@/lib/levels";
 import { usePendingBuyCost } from "@/lib/hooks/usePendingBuyCost";
 import { useCSPCollateral } from "@/lib/hooks/useCSPCollateral";
 
@@ -36,7 +36,9 @@ function AppShellInner({ children }: { children: ReactNode }) {
 
     let hasWarning = false;
     if (levelsSummary) {
-      const { byLevel } = countOrdersByLevel(levelsSummary.levels, workingOrders);
+      const { byLevel, offSize } = countOrdersByLevel(levelsSummary.levels, workingOrders);
+      // Orders still carrying a pre-resize share count need replacing
+      if (offSize.size > 0) hasWarning = true;
       for (let i = 0; i < levelsSummary.levels.length; i++) {
         const c = byLevel.get(i) ?? { buys: 0, sells: 0 };
         const inBuffer = bufferSize > 0 && i !== currentLevel && Math.abs(i - currentLevel) <= bufferSize;
@@ -52,7 +54,7 @@ function AppShellInner({ children }: { children: ReactNode }) {
     const workingOnly = workingOrders.filter((o) => o.status === "WORKING");
     const workingCounts = new Map<string, number>();
     for (const o of workingOnly) {
-      const idx = levelsSummary ? matchLevel(levelsSummary.levels, o.side, o.shares, o.limitPrice) : -1;
+      const idx = levelsSummary ? matchOrder(levelsSummary.levels, o.side, o.shares, o.limitPrice) : -1;
       const key = idx >= 0 ? `${o.side}-L${idx}` : `${o.side}-S${o.shares}`;
       workingCounts.set(key, (workingCounts.get(key) ?? 0) + 1);
     }

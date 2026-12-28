@@ -30,7 +30,7 @@ import {
 import { OrderQueue, type QueueItem } from "@/components/OrderQueue";
 import { useApp } from "@/lib/context/AppContext";
 import { useLevels } from "@/lib/hooks/useLevels";
-import { computeNextGridLevel0, countOrdersByLevel, levelForPrice, matchLevel } from "@/lib/levels";
+import { computeNextGridLevel0, countOrdersByLevel, levelForPrice, matchOrder } from "@/lib/levels";
 import { useBalances } from "@/lib/hooks/useBalances";
 import { fmt, createMask } from "@/lib/format";
 import { useAccountColor } from "@/lib/hooks/useAccountColor";
@@ -67,6 +67,8 @@ interface LevelRow {
   sellPrice: number | null;
   buys: number;
   sells: number;
+  /** Share counts of this level's orders that differ from the level's own. */
+  offSizeShares?: number[];
 }
 
 function buildTosText(
@@ -323,7 +325,7 @@ export default function WorkingOrdersPage() {
       return rows;
     }
 
-    const { byLevel, unmatched } = countOrdersByLevel(
+    const { byLevel, unmatched, offSize } = countOrdersByLevel(
       levelsSummary.levels,
       workingOrders,
     );
@@ -349,6 +351,7 @@ export default function WorkingOrdersPage() {
         sellPrice: level.sellPrice,
         buys: c.buys,
         sells: c.sells,
+        offSizeShares: [...(offSize.get(i) ?? [])],
       };
     });
 
@@ -365,6 +368,17 @@ export default function WorkingOrdersPage() {
     rows.sort((a, b) => a.shares - b.shares || b.levelIndex - a.levelIndex);
     return rows;
   }, [workingOrders, levelsSummary, bufferSize]);
+
+  /** Whether an order is one of those counted in this row. */
+  const orderInRow = (
+    o: { side: "BUY" | "SELL"; shares: number; limitPrice: number },
+    row: LevelRow,
+  ) => {
+    const idx = levelsSummary
+      ? matchOrder(levelsSummary.levels, o.side, o.shares, o.limitPrice)
+      : -1;
+    return idx === row.levelIndex && (idx >= 0 || o.shares === row.shares);
+  };
 
   const mask = createMask(privacyMode);
 
@@ -399,7 +413,7 @@ export default function WorkingOrdersPage() {
     const counts = new Map<string, number>();
     for (const o of workingOnly) {
       const idx = levelsSummary
-        ? matchLevel(levelsSummary.levels, o.side, o.shares, o.limitPrice)
+        ? matchOrder(levelsSummary.levels, o.side, o.shares, o.limitPrice)
         : -1;
       const rowKey = idx >= 0 ? `L${idx}` : `S${o.shares}`;
       counts.set(`${o.side}-${rowKey}`, (counts.get(`${o.side}-${rowKey}`) ?? 0) + 1);
@@ -937,6 +951,16 @@ export default function WorkingOrdersPage() {
                           </Table.Td>
                           <Table.Td ta="center">
                             <Text size="sm">{fmt(row.shares, 0)}</Text>
+                            {row.offSizeShares && row.offSizeShares.length > 0 && (
+                              <Tooltip
+                                label="Open orders on this level have a different quantity than the level now calls for"
+                                withArrow
+                              >
+                                <Text size="xs" c="orange" style={{ cursor: "default" }}>
+                                  open: {row.offSizeShares.map((n) => fmt(n, 0)).join(", ")}
+                                </Text>
+                              </Tooltip>
+                            )}
                           </Table.Td>
                           <Table.Td ta="center">
                             <div
@@ -980,7 +1004,7 @@ export default function WorkingOrdersPage() {
                                     ? workingOrders.find(
                                         (o) =>
                                           o.side === "BUY" &&
-                                          o.shares === row.shares,
+                                          orderInRow(o, row),
                                       )
                                     : null;
                                   const isQueued = order ? isCancelOrderQueued(String(order.orderId)) : false;
@@ -1109,7 +1133,7 @@ export default function WorkingOrdersPage() {
                                     ? workingOrders.find(
                                         (o) =>
                                           o.side === "SELL" &&
-                                          o.shares === row.shares,
+                                          orderInRow(o, row),
                                       )
                                     : null;
                                   const isQueued = order ? isCancelOrderQueued(String(order.orderId)) : false;

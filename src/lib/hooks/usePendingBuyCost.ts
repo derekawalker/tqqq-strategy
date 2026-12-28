@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useApp } from "@/lib/context/AppContext";
 import { useLevels } from "@/lib/hooks/useLevels";
-import { matchLevel } from "@/lib/levels";
+import { matchOrder } from "@/lib/levels";
 
 /** Total cost of open BUY working orders that are not already owned levels. */
 export function usePendingBuyCost(): number | null {
@@ -17,7 +17,7 @@ export function usePendingBuyCost(): number | null {
     const pendingIndices = new Set<number>();
     for (const o of workingOrders) {
       if (o.side !== "BUY") continue;
-      const idx = matchLevel(levelsSummary.levels, "BUY", o.shares, o.limitPrice);
+      const idx = matchOrder(levelsSummary.levels, "BUY", o.shares, o.limitPrice);
       if (idx >= 0 && !ownedLevelIndices.has(idx)) pendingIndices.add(idx);
     }
 

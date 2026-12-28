@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { computeLevels, computeNextGridLevel0, matchLevel, matchFill, computeCurrentLevel, countOrdersByLevel, levelForPrice } from "./levels";
+import { computeLevels, computeNextGridLevel0, matchLevel, matchOrder, matchFill, computeCurrentLevel, countOrdersByLevel, levelForPrice } from "./levels";
 
 // ── computeLevels ─────────────────────────────────────────────────────────────
 
@@ -195,6 +195,53 @@ describe("countOrdersByLevel", () => {
       { side: "SELL", shares: levels[3].shares, limitPrice: levels[3].sellPrice },
     ]);
     expect(byLevel.get(3)).toEqual({ buys: 2, sells: 1 });
+  });
+});
+
+// ── matchOrder ────────────────────────────────────────────────────────────────
+
+describe("matchOrder", () => {
+  // Same grid before and after adding funds: prices hold, every share count grows
+  const before = computeLevels(100000, 70, 1.05, 0.95);
+  const after = computeLevels(120000, 70, 1.05, 0.95);
+  const cents = (n: number) => Math.round(n * 100) / 100;
+
+  it("keeps every old order on its own level after funds are added", () => {
+    for (const l of before) {
+      expect(matchOrder(after, "BUY", l.shares, cents(l.buyPrice))).toBe(l.n);
+      expect(matchOrder(after, "SELL", l.shares, cents(l.sellPrice))).toBe(l.n);
+    }
+  });
+
+  it("falls back to share count when no level sits at the order's price", () => {
+    expect(matchOrder(after, "BUY", after[5].shares, after[5].buyPrice + 0.3)).toBe(5);
+    expect(matchOrder(after, "BUY", 999999, 69.7)).toBe(-1);
+  });
+
+  it("leaves an off-grid order unmatched rather than on a distant level with its share count", () => {
+    // Priced between levels 39 and 40, sized like level 64
+    const price = after[39].buyPrice - 0.3;
+    expect(matchOrder(after, "BUY", after[64].shares, price)).toBe(-1);
+  });
+
+  it("keeps the current level when funds are added after the buys", () => {
+    const fills = before.slice(0, 40).reverse().map((l) => ({
+      side: "BUY" as const, shares: l.shares, fillPrice: l.buyPrice - 0.004, limitPrice: cents(l.buyPrice),
+    }));
+    expect(computeCurrentLevel(after, fills)).toBe(39);
+    // Level 39 sells at its old size
+    const sell = { side: "SELL" as const, shares: before[39].shares, fillPrice: before[39].sellPrice, limitPrice: cents(before[39].sellPrice) };
+    expect(computeCurrentLevel(after, [sell, ...fills])).toBe(38);
+  });
+
+  it("reports the old quantity as off-size, and correctly sized orders as not", () => {
+    const { byLevel, unmatched, offSize } = countOrdersByLevel(after, [
+      { side: "BUY", shares: before[2].shares, limitPrice: cents(before[2].buyPrice) },
+      { side: "BUY", shares: after[3].shares, limitPrice: cents(after[3].buyPrice) },
+    ]);
+    expect(byLevel.get(2)).toEqual({ buys: 1, sells: 0 });
+    expect(unmatched.size).toBe(0);
+    expect([...offSize]).toEqual([[2, new Set([before[2].shares])]]);
   });
 });
 
