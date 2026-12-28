@@ -28,12 +28,15 @@ export function OrderQueue({
   onClear,
   onSubmit,
   submitting = false,
+  disabled = false,
   failures = [],
 }: {
   items: QueueItem[];
   onClear: () => void;
   onSubmit: () => void;
   submitting?: boolean;
+  /** Submitting is off, e.g. while the orders on screen may be out of date. */
+  disabled?: boolean;
   failures?: string[];
 }) {
   const isMobile = useMediaQuery("(max-width: 768px)");
@@ -116,7 +119,7 @@ export function OrderQueue({
           )}
 
           <Group justify="flex-end">
-            <Button size="xs" loading={submitting} onClick={() => setConfirm(true)}>Submit Queue</Button>
+            <Button size="xs" loading={submitting} disabled={disabled} onClick={() => setConfirm(true)}>Submit Queue</Button>
           </Group>
         </Stack>
       </div>
@@ -126,7 +129,7 @@ export function OrderQueue({
           <Text size="sm">{confirmMsg}</Text>
           <Group justify="flex-end">
             <Button variant="subtle" color="gray" onClick={() => setConfirm(false)}>Cancel</Button>
-            <Button onClick={() => { setConfirm(false); onSubmit(); }}>Submit</Button>
+            <Button disabled={disabled} onClick={() => { setConfirm(false); onSubmit(); }}>Submit</Button>
           </Group>
         </Stack>
       </Modal>

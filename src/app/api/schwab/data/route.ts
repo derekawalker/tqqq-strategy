@@ -126,13 +126,14 @@ async function fetchAccountData(accountNumber: string, hash: string, from365: st
   ]);
   const { filled, filledOptions, expiredOptions, transactions } = history;
 
-  const workingRaw = [
-    ...(workingRes.ok ? await workingRes.json() : []),
-    ...(pendingRes.ok ? await pendingRes.json() : []),
-  ];
-  const positionsData = positionsRes.ok ? await positionsRes.json() : null;
+  // A failed request must fail the load: "no open orders" would invite placing them all again.
+  for (const res of [workingRes, pendingRes, positionsRes]) {
+    if (!res.ok) throw new Error(`Schwab orders or positions request failed: ${res.status}`);
+  }
+  const workingRaw = [...(await workingRes.json()), ...(await pendingRes.json())];
+  const positionsData = await positionsRes.json();
 
-  const working = flattenOrders(Array.isArray(workingRaw) ? workingRaw : [])
+  const working = flattenOrders(workingRaw)
     .map((o) => parseWorkingOrder(o, accountNumber))
     .filter((o): o is WorkingOrder => o !== null);
 

@@ -117,6 +117,7 @@ export default function WorkingOrdersPage() {
   const {
     workingOrders,
     snapshotLoading,
+    dataIsLive,
     privacyMode,
     activeAccount,
     updateAccountSettings,
@@ -168,16 +169,26 @@ export default function WorkingOrdersPage() {
     setCancelConfirm(null);
   };
 
+  // Every way to start an order goes through these. Out-of-date orders on screen could mean
+  // placing one twice or cancelling one that's gone, so they do nothing until data is live.
+  const openTosModal = (modal: { text: string }) => {
+    if (dataIsLive) setTosModal(modal);
+  };
+
+  const openCancelConfirm = (order: QueuedCancelOrder) => {
+    if (dataIsLive) setCancelConfirm(order);
+  };
+
   const directQueueOrder = (side: "BUY" | "SELL", shares: number, price: number) => {
-    setQueuedPlaceOrders((prev) => [...prev, { side, shares, price }]);
+    if (dataIsLive) setQueuedPlaceOrders((prev) => [...prev, { side, shares, price }]);
   };
 
   const directQueueCancel = (orderId: string, accountNumber: string, side: "BUY" | "SELL", shares: number, price: number) => {
-    setQueuedCancelOrders((prev) => [...prev, { orderId, accountNumber, side, shares, price }]);
+    if (dataIsLive) setQueuedCancelOrders((prev) => [...prev, { orderId, accountNumber, side, shares, price }]);
   };
 
   const submitQueue = async () => {
-    if (!activeAccount) return;
+    if (!activeAccount || !dataIsLive) return;
     setOrderLoading(true);
 
     const errors: string[] = [];
@@ -589,7 +600,7 @@ export default function WorkingOrdersPage() {
 
 
         <ScrollArea>
-          <Table>
+          <Table style={dataIsLive ? undefined : { pointerEvents: "none", opacity: 0.6 }}>
             <Table.Thead>
               <Table.Tr>
                 <Table.Th ta="center">Level</Table.Th>
@@ -673,7 +684,7 @@ export default function WorkingOrdersPage() {
                                       topLevel.buyPrice!,
                                     );
                                   } else if (topLevel.sellPrice != null) {
-                                    setTosModal({
+                                    openTosModal({
                                       text: buildTosText(
                                         "BUY",
                                         topLevel.shares,
@@ -706,7 +717,7 @@ export default function WorkingOrdersPage() {
                                   onClick={() =>
                                     topLevel.buyPrice != null &&
                                     topLevel.sellPrice != null &&
-                                    setTosModal({
+                                    openTosModal({
                                       text: buildTosText(
                                         "SELL",
                                         topLevel.shares,
@@ -910,7 +921,7 @@ export default function WorkingOrdersPage() {
                                   onClick={() =>
                                     row.buyPrice != null &&
                                     row.sellPrice != null &&
-                                    setTosModal({
+                                    openTosModal({
                                       text: buildTosText(
                                         "SELL",
                                         row.shares,
@@ -949,7 +960,7 @@ export default function WorkingOrdersPage() {
                                           !isQueued &&
                                           (isTastytrade
                                             ? directQueueCancel(String(order.orderId), order.accountNumber, order.side, order.shares, order.limitPrice)
-                                            : setCancelConfirm({
+                                            : openCancelConfirm({
                                                 orderId: String(order.orderId),
                                                 accountNumber: order.accountNumber,
                                                 side: order.side,
@@ -997,7 +1008,7 @@ export default function WorkingOrdersPage() {
                                               row.buyPrice,
                                             );
                                           } else if (row.sellPrice != null) {
-                                            setTosModal({
+                                            openTosModal({
                                               text: buildTosText(
                                                 "BUY",
                                                 row.shares,
@@ -1040,7 +1051,7 @@ export default function WorkingOrdersPage() {
                                   onClick={() =>
                                     row.buyPrice != null &&
                                     row.sellPrice != null &&
-                                    setTosModal({
+                                    openTosModal({
                                       text: buildTosText(
                                         "BUY",
                                         row.shares,
@@ -1079,7 +1090,7 @@ export default function WorkingOrdersPage() {
                                           !isQueued &&
                                           (isTastytrade
                                             ? directQueueCancel(String(order.orderId), order.accountNumber, order.side, order.shares, order.limitPrice)
-                                            : setCancelConfirm({
+                                            : openCancelConfirm({
                                                 orderId: String(order.orderId),
                                                 accountNumber: order.accountNumber,
                                                 side: order.side,
@@ -1127,7 +1138,7 @@ export default function WorkingOrdersPage() {
                                               row.sellPrice,
                                             );
                                           } else if (row.buyPrice != null) {
-                                            setTosModal({
+                                            openTosModal({
                                               text: buildTosText(
                                                 "SELL",
                                                 row.shares,
@@ -1240,7 +1251,7 @@ export default function WorkingOrdersPage() {
                                         nextGridLevel0.buyPrice,
                                       );
                                     } else {
-                                      setTosModal({
+                                      openTosModal({
                                         text: buildResetTosText(
                                           level0.shares,
                                           level0.sellPrice,
@@ -1289,6 +1300,7 @@ export default function WorkingOrdersPage() {
           onClear={() => { setQueuedPlaceOrders([]); setQueuedCancelOrders([]); }}
           onSubmit={submitQueue}
           submitting={orderLoading}
+          disabled={!dataIsLive}
           failures={queueErrors}
         />
       )}

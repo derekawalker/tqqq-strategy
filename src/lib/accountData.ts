@@ -124,3 +124,22 @@ export function dataForAccount(data: BrokerData, accountNumber: string | null): 
     transactions: own(data.transactions),
   };
 }
+
+/** Value option positions at `marks` (price per share by symbol). Others keep the value they had. */
+export function applyOptionMarks(data: BrokerData, marks: Record<string, number>): BrokerData {
+  return {
+    ...data,
+    optionPositions: data.optionPositions.map((p) => {
+      const mark = marks[p.symbol];
+      if (mark === undefined) return p;
+      return { ...p, marketValue: mark * 100 * (p.shortQty > 0 ? -p.shortQty : p.longQty) };
+    }),
+  };
+}
+
+/** The per-share prices behind a payload's option values, to carry over until new ones arrive. */
+export function optionMarksOf(data: BrokerData): Record<string, number> {
+  return Object.fromEntries(
+    data.optionPositions.map((p) => [p.symbol, Math.abs(p.marketValue) / (100 * (p.shortQty || p.longQty || 1))]),
+  );
+}

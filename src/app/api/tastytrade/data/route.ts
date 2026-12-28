@@ -1,7 +1,6 @@
 import { tastyFetch } from "@/lib/tastytrade/client";
 import { getAccountNumbers } from "@/lib/tastytrade/positions";
 import { hasTastytradeCredentials } from "@/lib/tastytrade/config";
-import { getOptionMarks } from "@/lib/tastytrade/quotes";
 import {
   mergePartialFills,
   parseFilledOrder,
@@ -114,10 +113,13 @@ async function fetchAccountData(accountNumber: string): Promise<AccountSlice> {
   ]);
   const { filled, filledOptions, expiredOptions, transactions } = history;
 
+  // A failed request must fail the load: "no open orders" would invite placing them all again.
+  if (!workingRes.ok) throw new Error(`tastytrade open orders request failed: ${workingRes.status}`);
+  if (!positionsRes.ok) throw new Error(`tastytrade positions request failed: ${positionsRes.status}`);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const workingRaw: any[] = workingRes.ok ? (await workingRes.json()).data?.items ?? [] : [];
+  const workingRaw: any[] = (await workingRes.json()).data?.items ?? [];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const positionsRaw: any[] = positionsRes.ok ? (await positionsRes.json()).data?.items ?? [] : [];
+  const positionsRaw: any[] = (await positionsRes.json()).data?.items ?? [];
   const balanceData = balanceRes.ok ? (await balanceRes.json()).data : null;
 
   const openedAtMap = optionOpenDates(filledOptions);
@@ -172,21 +174,7 @@ async function fetchAccountData(accountNumber: string): Promise<AccountSlice> {
 async function buildData(): Promise<BrokerData> {
   const accounts = await getAccountNumbers();
 
-  const data = combineAccounts(await Promise.all(accounts.map(fetchAccountData)));
-
-  // One DXLink connection for every account's positions. Called per account this
-  // opened a fresh WebSocket each time, since each account's symbol set missed
-  // the marks cache.
-  const marks = await getOptionMarks(data.optionPositions.map((p) => p.symbol));
-  const optionPositions = data.optionPositions.map((p) => {
-    const mark = marks.get(p.symbol);
-    if (mark === undefined) return p;
-    const marketValue = p.shortQty > 0
-      ? -(mark * 100 * p.shortQty)
-      : mark * 100 * p.longQty;
-    return { ...p, marketValue };
-  });
-  return { ...data, optionPositions };
+  return combineAccounts(await Promise.all(accounts.map(fetchAccountData)));
 }
 
 // Collapse concurrent cache misses: a page mount plus a manual refresh would

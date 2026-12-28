@@ -1,18 +1,20 @@
 "use client";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 import { Center, Stack, Paper, Text, PasswordInput, Button } from "@mantine/core";
 import { Outfit } from "next/font/google";
+import { clearBrokerCache } from "@/lib/brokerCache";
 import { CARD_RADIUS } from "@/lib/cardStyles";
 
 const outfit = Outfit({ subsets: ["latin"] });
 
 export default function LoginPage() {
-  const router = useRouter();
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+
+  // Landing here means the session ended, so account data shouldn't stay on the device.
+  useEffect(clearBrokerCache, []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -25,8 +27,8 @@ export default function LoginPage() {
         body: JSON.stringify({ password }),
       });
       if (res.ok) {
-        router.push("/");
-        router.refresh();
+        // A full load, not a client navigation: the app's data loads were refused before login.
+        window.location.assign("/");
       } else {
         setError("Incorrect password.");
       }

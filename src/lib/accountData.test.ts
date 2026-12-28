@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { combineAccounts, dataForAccount, mergeBrokerData, type AccountSlice } from "./accountData";
+import { applyOptionMarks, combineAccounts, dataForAccount, mergeBrokerData, optionMarksOf, type AccountSlice } from "./accountData";
 
 function slice(accountNumber: string, day: number, tqqqShares: number): AccountSlice {
   const time = `2026-10-0${day}T14:00:00Z`;
@@ -39,5 +39,16 @@ describe("account data", () => {
     expect(own.filledOrders.map((o) => o.accountNumber)).toEqual(["T1"]);
     expect(own.tqqqShares).toEqual({ T1: 30 });
     expect(dataForAccount(schwab, null).filledOrders).toEqual([]);
+  });
+
+  it("values options at new prices, sold ones as a liability", () => {
+    const option = (symbol: string, shortQty: number, longQty: number) => ({
+      accountNumber: "T1", symbol, underlyingSymbol: "TQQQ", putCall: "PUT" as const, strike: 80,
+      expiry: "2026-12-31", shortQty, longQty, marketValue: 1, averagePrice: 2, openedAt: null,
+    });
+    const data = { ...tasty, optionPositions: [option("sold", 2, 0), option("bought", 0, 3), option("unquoted", 1, 0)] };
+    const out = applyOptionMarks(data, { sold: 1.5, bought: 0.5 });
+    expect(out.optionPositions.map((p) => p.marketValue)).toEqual([-300, 150, 1]);
+    expect(optionMarksOf(out)).toMatchObject({ sold: 1.5, bought: 0.5 });
   });
 });

@@ -20,12 +20,15 @@ import type {
 } from "@/lib/schwab/parse";
 import {
   EMPTY_BROKER_DATA,
+  applyOptionMarks,
   dataForAccount,
   mergeBrokerData,
+  optionMarksOf,
   type AccountBalance,
   type BrokerData,
   type Transaction,
 } from "@/lib/accountData";
+import { clearBrokerCache, isBrokerData, readBrokerCache, writeBrokerCache } from "@/lib/brokerCache";
 import {
   deserializeAccount,
   mergeBrokerAccounts,
@@ -115,18 +118,37 @@ interface AppContextValue {
   allWorkingOrders: WorkingOrder[];
   allOptionPositions: OptionPosition[];
   allTransactions: Transaction[];
-  /** The active account's broker is still loading — enough for any single-account page. */
+  /** Where each broker's data stands. */
+  brokers: Record<Broker, BrokerState>;
+  /** The active account's data is current. Orders must not be built from anything else. */
+  dataIsLive: boolean;
+  /** tastytrade option values are still being updated to live prices. */
+  optionPricesPending: boolean;
+  /** Nothing to show yet for the active account — enough for any single-account page. */
   snapshotLoading: boolean;
-  /** Either broker is still loading — for views that span every account. */
+  /** Nothing to show yet from some broker — for views that span every account. */
   allSnapshotLoading: boolean;
   balances: AccountBalance[];
   balancesLoading: boolean;
   balanceHistory: BalanceSnapshot[];
 }
 
+export interface BrokerState {
+  /** Live once loaded; until then, or if loading fails, whatever loaded last (even last visit). */
+  data: BrokerData | null;
+  /** When `data` was loaded from the broker (Unix ms). */
+  at: number | null;
+  status: "loading" | "live" | "failed";
+}
+
+const UNLOADED: BrokerState = { data: null, at: null, status: "loading" };
+
+class NotLoggedInError extends Error {}
+
 /** Read a saved value. Throws on any failure, so "couldn't load" never looks like "nothing saved". */
 async function loadSetting<T>(key: string): Promise<T | null> {
   const res = await fetch(`/api/settings?key=${key}`);
+  if (res.status === 401) throw new NotLoggedInError();
   if (!res.ok) throw new Error(`Loading ${key} failed: ${res.status}`);
   return (await res.json()).value ?? null;
 }
@@ -228,7 +250,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const loaded = (savedAccounts.value ?? []).map(deserializeAccount);
         savedAccountsRef.current = JSON.stringify(loaded);
         setAccounts(loaded);
-      } else {
+      } else if (!(savedAccounts.reason instanceof NotLoggedInError)) {
         notifications.show({
           color: "red",
           autoClose: false,
@@ -275,102 +297,120 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Set by a user-initiated refresh so the next snapshot fetch bypasses the server-side TTL cache.
   // Consumed (and reset) by the snapshot effect; mount/focus refreshes leave it false to use cache.
   const forceFreshRef = useRef(false);
-  const [schwabData, setSchwabData] = useState<BrokerData>(EMPTY_BROKER_DATA);
-  const [tastyData, setTastyData] = useState<BrokerData>(EMPTY_BROKER_DATA);
   // Each broker loads independently, so a page showing one account only waits on its own broker.
-  const [schwabLoading, setSchwabLoading] = useState(false);
-  const [tastyLoading, setTastyLoading] = useState(false);
+  const [brokers, setBrokers] = useState<Record<Broker, BrokerState>>({
+    schwab: UNLOADED,
+    tastytrade: UNLOADED,
+  });
+  const [optionPricesPending, setOptionPricesPending] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
-
-    // Loading flags mark the start of this fetch cycle, so they belong with the fetches.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setSchwabLoading(true);
-    setTastyLoading(true);
-
-    // An error payload keeps whatever loaded last.
-    const isBrokerData = (d: unknown): d is BrokerData =>
-      Array.isArray((d as BrokerData | null)?.filledOrders);
-
     // A user-initiated refresh bypasses the server cache; mount/focus reuse it. Read + reset here so
     // the flag applies to exactly this fetch cycle.
     const freshParam = forceFreshRef.current ? "?fresh=1" : "";
     forceFreshRef.current = false;
 
-    // Process each broker's data as soon as it arrives — neither blocks the other.
-    fetch(`/api/schwab/data${freshParam}`)
-      .then((r) => r.json())
-      .then((d) => {
-        if (!cancelled && isBrokerData(d)) setSchwabData(d);
-      })
-      .catch(() => {
-        /* ignore */
-      })
-      .finally(() => {
-        if (!cancelled) setSchwabLoading(false);
-      });
+    const update = (broker: Broker, change: (prev: BrokerState) => BrokerState) => {
+      if (!cancelled) setBrokers((prev) => ({ ...prev, [broker]: change(prev[broker]) }));
+    };
 
-    fetch(`/api/tastytrade/data${freshParam}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((t) => {
-        if (cancelled) return;
-        if (t === null) {
-          checkTastytradeAuth();
-          return;
-        }
-        if (isBrokerData(t)) setTastyData(t);
-      })
-      .catch(() => {
-        /* ignore */
-      })
-      .finally(() => {
-        if (!cancelled) setTastyLoading(false);
-      });
+    /** Load one broker, returning its data, or null if it failed. */
+    async function load(broker: Broker): Promise<BrokerData | null> {
+      update(broker, (prev) => ({ ...prev, ...(prev.data ? null : readBrokerCache(broker)), status: "loading" }));
+      const res = await fetch(`/api/${broker}/data${freshParam}`).catch(() => null);
+      const data: unknown = await res?.json().catch(() => null);
+      if (cancelled) return null;
+      if (!res?.ok || !isBrokerData(data)) {
+        if (res?.status === 401) clearBrokerCache();
+        update(broker, (prev) => ({ ...prev, status: "failed" }));
+        return null;
+      }
+      const at = Date.now();
+      writeBrokerCache(broker, { data, at });
+      update(broker, (prev) => ({
+        // tastytrade values options at yesterday's close; keep the last live prices until new ones land.
+        data: broker === "tastytrade" && prev.data ? applyOptionMarks(data, optionMarksOf(prev.data)) : data,
+        at,
+        status: "live",
+      }));
+      return data;
+    }
 
+    async function loadTastytrade() {
+      const data = await load("tastytrade");
+      if (cancelled) return;
+      if (!data) return checkTastytradeAuth();
+      const symbols = [...new Set(data.optionPositions.map((p) => p.symbol))];
+      if (symbols.length === 0) return;
+      setOptionPricesPending(true);
+      const marks: Record<string, number> = await fetch(`/api/tastytrade/marks?symbols=${encodeURIComponent(symbols.join(","))}`)
+        .then((r) => (r.ok ? r.json() : {}))
+        .catch(() => ({}));
+      if (cancelled) return;
+      const priced = applyOptionMarks(data, marks);
+      update("tastytrade", (prev) => {
+        if (prev.at) writeBrokerCache("tastytrade", { data: priced, at: prev.at });
+        return { ...prev, data: priced };
+      });
+      setOptionPricesPending(false);
+    }
+
+    load("schwab");
+    loadTastytrade();
     return () => {
       cancelled = true;
+      setOptionPricesPending(false);
     };
   }, [refreshTick, checkTastytradeAuth]);
 
-  const all = useMemo(() => mergeBrokerData(schwabData, tastyData), [schwabData, tastyData]);
+  const { schwab, tastytrade } = brokers;
+  const all = useMemo(
+    () => mergeBrokerData(schwab.data ?? EMPTY_BROKER_DATA, tastytrade.data ?? EMPTY_BROKER_DATA),
+    [schwab.data, tastytrade.data],
+  );
   const accountNumber = activeAccount?.accountNumber ?? null;
   const own = useMemo(() => dataForAccount(all, accountNumber), [all, accountNumber]);
-  const allBalances = all.balances;
 
-  const allSnapshotLoading = schwabLoading || tastyLoading;
-  // Before the active account is known, either broker could own it.
-  const snapshotLoading = !activeAccount
-    ? allSnapshotLoading
-    : activeAccount.broker === "tastytrade"
-      ? tastyLoading
-      : schwabLoading;
+  const anyLoading = schwab.status === "loading" || tastytrade.status === "loading";
+  const isEmpty = (b: BrokerState) => b.status === "loading" && !b.data;
+  const activeBroker = activeAccount ? brokers[activeAccount.broker ?? "schwab"] : null;
+  // Before the accounts are known there's nothing to show, whatever has loaded.
+  const snapshotLoading = activeBroker ? isEmpty(activeBroker) : anyLoading;
+  const allSnapshotLoading = accounts.length > 0 ? isEmpty(schwab) || isEmpty(tastytrade) : anyLoading;
+  const dataIsLive = activeBroker?.status === "live";
+
+  // Only live balances may go in the history: older ones would be recorded as today's.
+  const liveBalances = useMemo(
+    () => [schwab, tastytrade].flatMap((b) => (b.status === "live" && b.data ? b.data.balances : [])),
+    [schwab, tastytrade],
+  );
 
   // Record one balance snapshot per day, the first time balances finish loading that day. This
   // piggybacks on the existing refresh flow — no cron/infra needed — so the portfolio-history
   // chart fills in naturally as the app is used.
   useEffect(() => {
     if (
-      allSnapshotLoading ||
-      allBalances.length === 0 ||
+      anyLoading ||
+      liveBalances.length === 0 ||
       balanceHistory === null
     )
       return;
     const today = toDateKey(new Date());
-    const accountNumbers = allBalances.map((b) => b.accountNumber);
+    const accountNumbers = liveBalances.map((b) => b.accountNumber);
     // Record when today is missing entirely, or is missing an account we now have a balance for
     // (e.g. the second broker finished loading after the day's first snapshot was taken).
     if (!needsSnapshotUpdate(balanceHistory, today, accountNumbers)) return;
 
     const values = Object.fromEntries(
-      allBalances.map((b) => [b.accountNumber, b.totalValue]),
+      liveBalances.map((b) => [b.accountNumber, b.totalValue]),
     );
     const next = recordSnapshot(balanceHistory, today, values);
     // Runs at most once a day per account set, guarded by needsSnapshotUpdate above.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setBalanceHistory(next);
     saveSetting("balanceHistory", next).catch(() => {});
-  }, [allBalances, allSnapshotLoading, balanceHistory]);
+  }, [liveBalances, anyLoading, balanceHistory]);
 
   const [alerts, setAlerts] = useState<Alerts>({
     levelMatch: null,
@@ -460,6 +500,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       allWorkingOrders: all.workingOrders,
       allOptionPositions: all.optionPositions,
       allTransactions: all.transactions,
+      brokers,
+      dataIsLive,
+      optionPricesPending,
       snapshotLoading,
       allSnapshotLoading,
       balances: all.balances,
@@ -488,6 +531,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       checkSchwabAuth,
       tastytradeConnected,
       checkTastytradeAuth,
+      brokers,
+      dataIsLive,
+      optionPricesPending,
       snapshotLoading,
       allSnapshotLoading,
       balanceHistory,

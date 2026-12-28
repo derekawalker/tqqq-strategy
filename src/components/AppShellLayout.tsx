@@ -7,11 +7,13 @@ import { usePathname } from "next/navigation";
 import AppHeader from "@/components/AppHeader";
 import { PageAlertBanner } from "@/components/PageAlertBanner";
 import { LadderBreakerBanner } from "@/components/LadderBreakerBanner";
+import { DataStatus } from "@/components/DataStatus";
 import SettingsModal from "@/components/SettingsModal";
 import { SideNav, BottomNav } from "@/components/AppNav";
 import { useApp } from "@/lib/context/AppContext";
 import { useLevels } from "@/lib/hooks/useLevels";
 import { countOrdersByLevel, matchOrder } from "@/lib/levels";
+import { clearBrokerCache } from "@/lib/brokerCache";
 import { usePendingBuyCost } from "@/lib/hooks/usePendingBuyCost";
 import { useCSPCollateral } from "@/lib/hooks/useCSPCollateral";
 
@@ -126,6 +128,7 @@ function AppShellInner({ children }: { children: ReactNode }) {
           // Session expired while the tab/PWA sat open — the quote poll is the
           // heartbeat, so send the user to log in rather than show stale data.
           if (r.status === 401) {
+            clearBrokerCache();
             window.location.assign("/login");
             return null;
           }
@@ -163,8 +166,8 @@ function AppShellInner({ children }: { children: ReactNode }) {
     return () => clearInterval(id);
   }, [quote.marketState, tickQuoteRefresh]);
 
-  // No focus/foreground auto-refresh: regaining focus would flip snapshotLoading and blank
-  // data-bound pages (e.g. Working Orders) into their loading state on every return to the tab.
+  // No focus/foreground auto-refresh: it would switch the order buttons off on every return to
+  // the tab until the data came back.
   // Data refreshes on first load, the market-hours quote poll above, and the explicit Refresh button.
 
   // On mobile .app-main is the scroll container (see globals.css), so reset it on navigation —
@@ -213,6 +216,7 @@ function AppShellInner({ children }: { children: ReactNode }) {
 
       <AppShell.Main ref={mainRef} className="app-main" style={{ background: mainBg }}>
         <Box maw={isAccountsPage ? "90%" : 1024} w="100%" mx="auto">
+          <DataStatus />
           <LadderBreakerBanner />
           <PageAlertBanner />
           {children}
