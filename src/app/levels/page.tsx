@@ -270,7 +270,7 @@ export default function LevelsPage() {
                   <Table.Td>{mask(`$${fmt(sellPrice)}`)}</Table.Td>
                   <Table.Td>{mask(fmt(shares, 0))}</Table.Td>
                   {/* The last owned level's total is the share count to hold; the highlighted row only marks the price */}
-                  <Table.Td c={n === currentLevel ? undefined : "dimmed"} fw={n === currentLevel ? 700 : undefined}>
+                  <Table.Td c={n === currentLevel ? `${accountColor}.5` : "dimmed"} fw={n === currentLevel ? 700 : undefined}>
                     {mask(fmt(sharesThrough[n], 0))}
                   </Table.Td>
                   {!isMobile && <Table.Td>{mask(`$${fmt(cost)}`)}</Table.Td>}
