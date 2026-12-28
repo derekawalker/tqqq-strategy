@@ -11,13 +11,13 @@ export interface YahooBar {
   open: number;
 }
 
-async function fetchYahooChart(symbol: string, query: string): Promise<YahooBar[]> {
+async function fetchYahooChart(symbol: string, query: string, fresh = false): Promise<YahooBar[]> {
   const encoded = encodeURIComponent(symbol);
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encoded}?interval=1d&${query}`;
   const res = await fetch(url, {
     headers: { "User-Agent": "Mozilla/5.0" },
-    // Cache for 1 hour — daily bars don't change mid-day.
-    next: { revalidate: 3600 },
+    // An hour's cache is plenty for daily bars, unless the user asked for a refresh.
+    ...(fresh ? { cache: "no-store" as const } : { next: { revalidate: 3600 } }),
   });
   if (!res.ok) {
     throw new Error(`Yahoo Finance fetch failed for ${symbol}: ${res.status}`);
@@ -52,7 +52,8 @@ async function fetchYahooChart(symbol: string, query: string): Promise<YahooBar[
 export async function fetchYahooDaily(
   symbol: string,
   rangeYears: number | "max" = 3,
+  fresh = false,
 ): Promise<YahooBar[]> {
   const range = rangeYears === "max" ? "max" : `${rangeYears}y`;
-  return fetchYahooChart(symbol, `range=${range}`);
+  return fetchYahooChart(symbol, `range=${range}`, fresh);
 }

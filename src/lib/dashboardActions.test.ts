@@ -2,7 +2,6 @@ import { describe, it, expect } from "vitest";
 import {
   optionQueueActions,
   ladderQueueActions,
-  regimeQueueActions,
   buildActionQueue,
   OPTION_PROFIT_CAPTURE_PCT,
 } from "./dashboardActions";
@@ -94,43 +93,9 @@ describe("ladderQueueActions", () => {
   });
 });
 
-describe("regimeQueueActions", () => {
-  it("produces nothing when Risk-On", () => {
-    expect(regimeQueueActions("Risk-On", 10)).toEqual([]);
-  });
-
-  it("flags Risk-Off at top priority", () => {
-    const actions = regimeQueueActions("Risk-Off", 5);
-    expect(actions).toHaveLength(1);
-    expect(actions[0].color).toBe("red");
-    expect(actions[0].priority).toBe(0);
-  });
-
-  it("flags Neutral at lower priority than Risk-Off", () => {
-    const [neutral] = regimeQueueActions("Neutral", 5);
-    const [riskOff] = regimeQueueActions("Risk-Off", 5);
-    expect(neutral.priority).toBeGreaterThan(riskOff.priority);
-  });
-
-  it("notes when the regime just changed", () => {
-    const [action] = regimeQueueActions("Risk-Off", 1);
-    expect(action.title).toContain("just changed");
-  });
-
-  // Backtest (2013–2026): gating ladder buys on the regime cost far more return
-  // than it saved in drawdown, so buy timing is left to the fragility throttle.
-  it("never tells you to pause or shrink ladder buys", () => {
-    for (const regime of ["Neutral", "Risk-Off"] as const) {
-      const [a] = regimeQueueActions(regime, 5);
-      expect(a.detail).not.toMatch(/half size|paused|no dip-buying|exit tqqq/i);
-      expect(a.detail).toMatch(/ladder running/i);
-    }
-  });
-});
-
 describe("buildActionQueue", () => {
   it("merges groups and sorts by daysAway then priority", () => {
-    const a = { kind: "regime-caution", source: "regime", priority: 0, daysAway: 5, title: "a", detail: "", color: "red", href: "/sentiment" } as const;
+    const a = { kind: "ladder-sell-due", source: "ladder", priority: 0, daysAway: 5, title: "a", detail: "", color: "teal", href: "/working-orders" } as const;
     const b = { kind: "option-close-profit", source: "options", priority: 1, daysAway: 0, title: "b", detail: "", color: "teal", href: "/options" } as const;
     const c = { kind: "ladder-buy-due", source: "ladder", priority: 3, daysAway: 0, title: "c", detail: "", color: "teal", href: "/working-orders" } as const;
     const queue = buildActionQueue([a], [b, c]);

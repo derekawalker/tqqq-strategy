@@ -17,7 +17,8 @@ import {
   computeSeries,
   backtestRegimes,
   daysInRegime,
-  regimeAction,
+  regimeSummary,
+  completedDays,
   type SeriesInput,
 } from "@/lib/sentiment";
 import { getCached, setCached } from "@/lib/ttlCache";
@@ -36,13 +37,15 @@ export async function GET(req: Request) {
       const cached = getCached<Record<string, unknown>>(CACHE_KEY, CACHE_TTL_MS);
       if (cached) return Response.json(cached);
     }
-    // ~6 years gives a meaningful backtest sample while staying a single fetch.
-    const [qqqBars, vixBars, vix3mBars] = await Promise.all([
-      fetchYahooDaily("QQQ", 6),
-      fetchYahooDaily("^VIX", 6),
-      fetchYahooDaily("^VIX3M", 6),
+    // 20 years: shorter samples suggested patterns (like a lower win rate when volatility is
+    // high) that disappear over the longer one.
+    const [allQqqBars, vixBars, vix3mBars] = await Promise.all([
+      fetchYahooDaily("QQQ", 20, fresh),
+      fetchYahooDaily("^VIX", 20, fresh),
+      fetchYahooDaily("^VIX3M", 20, fresh),
     ]);
 
+    const qqqBars = completedDays(allQqqBars);
     if (qqqBars.length < 210) {
       return Response.json({ error: "Not enough QQQ history" }, { status: 502 });
     }
@@ -112,7 +115,8 @@ export async function GET(req: Request) {
       asOf: latest.date,
       regime: latest.regime,
       score: latest.total,
-      action: regimeAction(latest.regime),
+      pending: latest.pending,
+      summary: regimeSummary(latest.regime),
       daysInRegime: heldDays,
       signals: {
         trend: {

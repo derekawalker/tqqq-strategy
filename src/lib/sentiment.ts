@@ -15,7 +15,8 @@
 // Types
 // ---------------------------------------------------------------------------
 
-export type Regime = "Risk-On" | "Neutral" | "Risk-Off";
+/** How big the coming swings are likely to be. Says nothing about direction. */
+export type Regime = "Calm" | "Elevated" | "High";
 
 export interface SignalScores {
   vs200: number;
@@ -43,6 +44,7 @@ export interface DayScore {
   scores: SignalScores;
   total: number;
   regime: Regime;
+  pending: PendingRegime | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -156,41 +158,81 @@ export const SCORE_MAX = SIGNAL_SPECS.reduce((s, sp) => s + range(sp.tiers).max,
 // Regime thresholds + hysteresis
 // ---------------------------------------------------------------------------
 
-export const RISK_ON_MIN = 4; // score ≥ 4 → Risk-On
-export const NEUTRAL_MIN = 0; // score ≥ 0 → Neutral, else Risk-Off
+export const CALM_MIN = 4; // score ≥ 4 → Calm
+export const ELEVATED_MIN = 0; // score ≥ 0 → Elevated, else High
 const HYSTERESIS = 1; // band that must be crossed to *leave* a regime
 
 /**
- * Classify a score into a regime. When `prev` is supplied, a 1-point hysteresis
- * band is applied so the regime doesn't whipsaw on a single boundary-crossing
- * day — important because the suggested action ("Exit TQQQ") is expensive to
- * toggle.
+ * Closes in a row that must point the same way before the label changes. Over 2006–2026 this cut
+ * label changes from about 21 a year to 9 with no loss in how well the labels separate
+ * calm markets from rough ones.
+ */
+export const CONFIRM_DAYS = 3;
+
+/**
+ * The regime a score points to. When `prev` is supplied, a 1-point hysteresis band is applied
+ * so a single boundary-crossing day doesn't move it.
  */
 export function classifyRegime(score: number, prev?: Regime): Regime {
-  if (prev === "Risk-On") {
-    if (score >= RISK_ON_MIN - HYSTERESIS) return "Risk-On";
-    if (score >= NEUTRAL_MIN - HYSTERESIS) return "Neutral";
-    return "Risk-Off";
+  if (prev === "Calm") {
+    if (score >= CALM_MIN - HYSTERESIS) return "Calm";
+    if (score >= ELEVATED_MIN - HYSTERESIS) return "Elevated";
+    return "High";
   }
-  if (prev === "Risk-Off") {
-    if (score <= NEUTRAL_MIN + HYSTERESIS) return "Risk-Off";
-    if (score <= RISK_ON_MIN + HYSTERESIS) return "Neutral";
-    return "Risk-On";
+  if (prev === "High") {
+    if (score <= ELEVATED_MIN + HYSTERESIS) return "High";
+    if (score <= CALM_MIN + HYSTERESIS) return "Elevated";
+    return "Calm";
   }
-  if (score >= RISK_ON_MIN) return "Risk-On";
-  if (score >= NEUTRAL_MIN) return "Neutral";
-  return "Risk-Off";
+  if (score >= CALM_MIN) return "Calm";
+  if (score >= ELEVATED_MIN) return "Elevated";
+  return "High";
 }
 
-export function regimeAction(regime: Regime): string {
-  // The regime forecasts volatility, not direction — a 2013–2026 ladder backtest
-  // found using it to pause or shrink dip buys cost 35–68pp of return for a
-  // modest drawdown cut. Buy timing belongs to the fragility throttle
-  // (lib/throttle.ts); this is context for hedging and option selling.
-  if (regime === "Risk-On") return "Calmer conditions expected. Run the ladder normally.";
-  if (regime === "Neutral")
-    return "Volatility likely to pick up. Keep the ladder running.";
-  return "High volatility expected — expect wide swings. Keep the ladder running unless the fragility banner says pause.";
+const SEVERITY: Record<Regime, number> = { Calm: 0, Elevated: 1, High: 2 };
+
+/** A label change that has started but not yet held for CONFIRM_DAYS closes. */
+export interface PendingRegime {
+  regime: Regime;
+  days: number;
+}
+
+/** What it takes to change the label, in the same terms the model uses. */
+export function regimeHint(regime: Regime, pending: PendingRegime | null): string {
+  if (pending) {
+    return `Leaning ${pending.regime}: ${pending.days} of ${CONFIRM_DAYS} closes needed to change.`;
+  }
+  const closes = `for ${CONFIRM_DAYS} closes in a row`;
+  if (regime === "Calm") return `Changes if the score is ${CALM_MIN - HYSTERESIS - 1} or lower ${closes}.`;
+  if (regime === "High") return `Changes if the score is +${ELEVATED_MIN + HYSTERESIS + 1} or higher ${closes}.`;
+  return `Changes if the score is +${CALM_MIN} or higher, or below ${ELEVATED_MIN}, ${closes}.`;
+}
+
+export function regimeSummary(regime: Regime): string {
+  // Volatility, not direction: a 2013–2026 ladder backtest found that using this to pause or
+  // shrink dip buys cost 35–68pp of return for a modest drawdown cut.
+  const swings = {
+    Calm: "Smaller swings than usual are likely.",
+    Elevated: "Swings may be a bit bigger than in calm markets.",
+    High: "Big swings are likely, up as well as down.",
+  }[regime];
+  return `${swings} This isn't a signal to buy or sell.`;
+}
+
+/**
+ * Drop today's bar until the market has closed (with a few minutes for the final print), so a
+ * reading can't change during the day. Dates are ET calendar days.
+ */
+export function completedDays<T extends { date: string }>(bars: T[], now = new Date()): T[] {
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/New_York",
+      year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    }).formatToParts(now).map((x) => [x.type, x.value]),
+  );
+  const today = `${p.year}-${p.month}-${p.day}`;
+  const closed = Number(p.hour) * 60 + Number(p.minute) >= 16 * 60 + 20;
+  return bars.filter((b) => b.date < today || (closed && b.date === today));
 }
 
 // ---------------------------------------------------------------------------
@@ -326,7 +368,8 @@ export function computeSeries(input: SeriesInput): DayScore[] {
   const rsiVals = rsi(closes, 14);
 
   const out: DayScore[] = [];
-  let prevRegime: Regime | undefined;
+  let current: Regime | undefined;
+  let pending: PendingRegime | null = null;
 
   for (let i = 0; i < n; i++) {
     const close = closes[i];
@@ -356,8 +399,21 @@ export function computeSeries(input: SeriesInput): DayScore[] {
     };
     const total =
       scores.vs200 + scores.vs50 + scores.vix + scores.momentum + scores.stress + scores.slope + scores.term;
-    const regime = classifyRegime(total, prevRegime);
-    prevRegime = regime;
+    const target = classifyRegime(total, current);
+    if (current === undefined || target === current) {
+      current = target;
+      pending = null;
+    } else {
+      // Moving from Elevated toward Calm one day and High the next starts the count again
+      const from = SEVERITY[current];
+      const sameWay: boolean =
+        pending !== null && Math.sign(SEVERITY[pending.regime] - from) === Math.sign(SEVERITY[target] - from);
+      pending = { regime: target, days: sameWay ? pending!.days + 1 : 1 };
+      if (pending.days >= CONFIRM_DAYS) {
+        current = target;
+        pending = null;
+      }
+    }
 
     out.push({
       date: dates[i],
@@ -374,7 +430,8 @@ export function computeSeries(input: SeriesInput): DayScore[] {
       return10d,
       scores,
       total,
-      regime,
+      regime: current,
+      pending,
     });
   }
   return out;
@@ -390,6 +447,7 @@ export interface RegimeStat {
   avgReturn: number; // mean forward QQQ return over the horizon
   winRate: number; // fraction of windows with positive forward return
   avgVol: number; // mean annualised volatility of daily returns over the horizon
+  avgDip: number; // mean of the lowest close in the window vs the starting close (≤ 0)
 }
 
 export interface Backtest {
@@ -401,12 +459,12 @@ export interface Backtest {
 /**
  * For each day with a defined regime and a full forward window, record the
  * subsequent `horizonDays` QQQ return and bucket by that day's regime. This is
- * the evidence that the regime label actually separates good days from bad.
+ * the evidence that the label separates calm stretches from rough ones.
  * Only days with a valid 200-day SMA are counted (the model isn't meaningful
  * before then).
  */
 export function backtestRegimes(series: DayScore[], horizonDays = 20): Backtest {
-  const buckets = new Map<Regime, { rets: number[]; vols: number[] }>();
+  const buckets = new Map<Regime, { rets: number[]; vols: number[]; dips: number[] }>();
   let sampleFrom = "";
   for (let i = 0; i < series.length - horizonDays; i++) {
     const d = series[i];
@@ -426,24 +484,26 @@ export function backtestRegimes(series: DayScore[], horizonDays = 20): Backtest 
     const variance = daily.reduce((s, x) => s + (x - mean) ** 2, 0) / daily.length;
     const vol = Math.sqrt(variance) * Math.sqrt(252);
 
-    const b = buckets.get(d.regime) ?? { rets: [], vols: [] };
+    const b = buckets.get(d.regime) ?? { rets: [], vols: [], dips: [] };
     b.rets.push(fwd);
     b.vols.push(vol);
+    b.dips.push(Math.min(0, ...Array.from({ length: horizonDays }, (_, k) => series[i + k + 1].qqq / d.qqq - 1)));
     buckets.set(d.regime, b);
   }
 
-  const order: Regime[] = ["Risk-On", "Neutral", "Risk-Off"];
+  const order: Regime[] = ["Calm", "Elevated", "High"];
   const mean = (xs: number[]) => xs.reduce((s, x) => s + x, 0) / xs.length;
   const stats: RegimeStat[] = order
     .filter((r) => buckets.has(r))
     .map((regime) => {
-      const { rets, vols } = buckets.get(regime)!;
+      const { rets, vols, dips } = buckets.get(regime)!;
       return {
         regime,
         count: rets.length,
         avgReturn: mean(rets),
         winRate: rets.filter((x) => x > 0).length / rets.length,
         avgVol: mean(vols),
+        avgDip: mean(dips),
       };
     });
 

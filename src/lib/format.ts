@@ -4,7 +4,8 @@ export const fmt = (n: number, decimals = 2): string =>
 
 /** "Jan 1, 2026" */
 export const fmtDate = (iso: string): string =>
-  new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  // A bare YYYY-MM-DD parses as midnight UTC, which is the day before in US time zones
+  new Date(iso.length === 10 ? iso + "T12:00:00" : iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 
 /** "1/1/26" — compact numeric */
 export const fmtDateShort = (iso: string): string =>

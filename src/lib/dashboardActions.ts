@@ -1,6 +1,6 @@
 /**
  * Unified daily action queue: aggregates short-option exit signals, near-spot
- * ladder buys/sells, and regime changes into one ordered checklist so the
+ * ladder buys/sells into one ordered checklist so the
  * dashboard answers "what do I need to do today?" without visiting three
  * separate pages. Pure — the UI layer supplies already-fetched data and maps
  * `kind` to an icon/href.
@@ -9,16 +9,13 @@
 import type { Level } from "./levels";
 import type { OptionPosition } from "./schwab/parse";
 import type { WorkingOrder } from "./schwab/parse";
-import type { Regime } from "./sentiment";
-import { regimeAction } from "./sentiment";
 
-export type QueueSource = "options" | "ladder" | "regime";
+export type QueueSource = "options" | "ladder";
 
 export type QueueActionKind =
   | "option-close-profit"
   | "ladder-buy-due"
-  | "ladder-sell-due"
-  | "regime-caution";
+  | "ladder-sell-due";
 
 export interface QueueAction {
   kind: QueueActionKind;
@@ -132,23 +129,6 @@ export function ladderQueueActions(
     }
   }
   return actions;
-}
-
-/** Volatility heads-up when the regime isn't Risk-On — context, not a ladder-buy instruction. */
-export function regimeQueueActions(regime: Regime, daysInRegime: number): QueueAction[] {
-  if (regime === "Risk-On") return [];
-  return [
-    {
-      kind: "regime-caution",
-      source: "regime",
-      priority: regime === "Risk-Off" ? 0 : 5,
-      daysAway: 0,
-      title: `Regime: ${regime}${daysInRegime <= 1 ? " (just changed)" : ` — ${daysInRegime}d`}`,
-      detail: regimeAction(regime),
-      color: regime === "Risk-Off" ? "red" : "orange",
-      href: "/sentiment",
-    },
-  ];
 }
 
 /** Merge and sort all sources into one chronological, urgency-tiebroken queue. */

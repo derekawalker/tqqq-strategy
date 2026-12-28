@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { useMediaQuery } from "@mantine/hooks";
 import {
+  Accordion,
   Paper,
   Stack,
   Text,
@@ -53,9 +54,13 @@ import {
   SIGNAL_SPECS,
   SCORE_MIN,
   SCORE_MAX,
-  RISK_ON_MIN,
-  NEUTRAL_MIN,
+  CALM_MIN,
+  ELEVATED_MIN,
+  CONFIRM_DAYS,
+  regimeHint,
+  type PendingRegime,
   type Regime,
+  type RegimeStat,
 } from "@/lib/sentiment";
 
 const PANEL_BG =
@@ -108,13 +113,6 @@ interface HistoryPoint {
   regime?: Regime;
 }
 
-interface RegimeStat {
-  regime: Regime;
-  count: number;
-  avgReturn: number;
-  winRate: number;
-  avgVol: number;
-}
 interface Backtest {
   horizonDays: number;
   sampleFrom: string;
@@ -125,7 +123,8 @@ interface SentimentData {
   asOf: string;
   regime: Regime;
   score: number;
-  action: string;
+  summary: string;
+  pending: PendingRegime | null;
   daysInRegime: number;
   signals: {
     trend: TrendSignal;
@@ -155,8 +154,8 @@ const fmtNum = (v: number | null, dec = 1) =>
 const fmtScore = (v: number) => (v > 0 ? `+${v}` : `${v}`);
 
 function regimeColor(r: Regime): string {
-  if (r === "Risk-On") return "teal";
-  if (r === "Neutral") return "yellow";
+  if (r === "Calm") return "teal";
+  if (r === "Elevated") return "yellow";
   return "red";
 }
 
@@ -166,24 +165,22 @@ function scoreToRingPct(score: number): number {
   return Math.round(Math.max(0, Math.min(100, pct)));
 }
 
-// How far the score is from the next regime up — drives the hero hint.
-function regimeHint(score: number, regime: Regime): string {
-  if (regime === "Risk-On") return "Full risk-on threshold met.";
-  if (regime === "Neutral")
-    return `Needs +${RISK_ON_MIN - score} more to reach Risk-On.`;
-  return `Needs +${NEUTRAL_MIN - score} more to leave Risk-Off.`;
-}
+// Annualised volatility as a typical one-day QQQ move.
+const dailyMove = (annualVol: number) => annualVol / Math.sqrt(252);
+
+const fmtMove = (v: number) => `±${(v * 100).toFixed(1)}%`;
 
 function isStale(asOf: string): boolean {
   const d = new Date(asOf + "T00:00:00Z");
   const days = (Date.now() - d.getTime()) / 86_400_000;
-  return days > 4; // > a long weekend → likely a data gap
+  // The latest completed day can be Thursday until Monday's or Tuesday's close on a holiday weekend
+  return days > 6;
 }
 
 function RegimeIcon({ regime }: { regime: Regime }) {
-  if (regime === "Risk-On")
+  if (regime === "Calm")
     return <IconShieldCheck size={28} color="var(--mantine-color-teal-4)" />;
-  if (regime === "Neutral")
+  if (regime === "Elevated")
     return (
       <IconShieldExclamation size={28} color="var(--mantine-color-yellow-4)" />
     );
@@ -325,8 +322,8 @@ export default function SentimentPage() {
     }));
   }, [data]);
 
-  // Contiguous Risk-On / Risk-Off stretches, shaded behind every chart mode.
-  // Neutral stays unshaded so the extremes stand out. Built from the visible
+  // Contiguous Calm / High stretches, shaded behind every chart mode.
+  // Elevated stays unshaded so the extremes stand out. Built from the visible
   // slice so a zoomed band stops at the edge of the window.
   const regimeBands = useMemo(() => {
     const bands: { x1: string; x2: string; regime: Regime }[] = [];
@@ -336,12 +333,12 @@ export default function SentimentPage() {
       if (last && last.regime === h.regime) last.x2 = h.date;
       else bands.push({ x1: h.date, x2: h.date, regime: h.regime });
     }
-    return bands.filter((b) => b.regime !== "Neutral");
+    return bands.filter((b) => b.regime !== "Elevated");
   }, [visibleHistory]);
 
   // Month + year reads fine across a year; a zoomed window needs the day.
   const tickFormatter = (iso: string) =>
-    new Date(iso).toLocaleDateString(
+    new Date(iso + "T12:00:00").toLocaleDateString(
       "en-US",
       visibleHistory.length > 70
         ? { month: "short", year: "2-digit" }
@@ -386,7 +383,8 @@ export default function SentimentPage() {
 
   if (!data) return null;
 
-  const { regime, score, action, signals, backtest } = data;
+  const { regime, score, summary, signals, backtest } = data;
+  const typical = backtest.stats.find((s) => s.regime === regime);
   const zoomed = view.start > 0 || view.end < lastIndex;
   const rc = regimeColor(regime);
   const ringPct = scoreToRingPct(score);
@@ -401,8 +399,8 @@ export default function SentimentPage() {
             Sentiment
           </Text>
           <Text size="sm" c="dimmed">
-            TQQQ regime dashboard · QQQ + VIX term structure · as of{" "}
-            {fmtDate(data.asOf)}
+            How big the coming swings are likely to be · as of the{" "}
+            {fmtDate(data.asOf)} close
           </Text>
         </Box>
         <Button
@@ -454,23 +452,408 @@ export default function SentimentPage() {
                 {regime}
               </Badge>
               <Text size="xs" c="dimmed" mt={2}>
-                Score: {fmtScore(score)} / +{SCORE_MAX} · held{" "}
+                Score: {fmtScore(score)} / +{SCORE_MAX} (higher is calmer) · held{" "}
                 {data.daysInRegime}d
               </Text>
               <Text size="xs" c="dimmed">
-                {regimeHint(score, regime)}
+                {regimeHint(regime, data.pending)}
               </Text>
             </Box>
           </Group>
           <Box style={{ maxWidth: isMobile ? "100%" : 340 }}>
-            <Text size="sm" c="dimmed" fw={500} mb={4}>
-              Suggested action
+            {typical && (
+              <Group gap="xl" mb="xs">
+                <Box>
+                  <Text size="xs" c="dimmed">
+                    Typical day
+                  </Text>
+                  <Text size="lg" fw={700}>
+                    {fmtMove(dailyMove(typical.avgVol))}
+                  </Text>
+                </Box>
+                <Box>
+                  <Text size="xs" c="dimmed">
+                    Average worst dip, {backtest.horizonDays} days
+                  </Text>
+                  <Text size="lg" fw={700}>
+                    {fmtPct(typical.avgDip)}
+                  </Text>
+                </Box>
+              </Group>
+            )}
+            <Text size="sm">{summary}</Text>
+            <Text size="xs" c="dimmed" mt={4}>
+              Figures are for QQQ. TQQQ moves about three times as much.
             </Text>
-            <Text size="sm">{action}</Text>
           </Box>
         </Group>
       </Paper>
 
+      {/* What usually followed each label */}
+      <Paper
+        p="md"
+        radius={CARD_RADIUS}
+        withBorder
+        style={{ background: PANEL_BG }}
+      >
+        <Group justify="space-between" mb="xs">
+          <Text size="sm" fw={500}>
+            What usually followed
+          </Text>
+          <Text size="xs" c="dimmed">
+            QQQ over the next {backtest.horizonDays} trading days · since{" "}
+            {fmtDate(backtest.sampleFrom)}
+          </Text>
+        </Group>
+        <Table.ScrollContainer minWidth={420}>
+          <Table
+            verticalSpacing="xs"
+            horizontalSpacing="xs"
+            fz="sm"
+            withRowBorders={false}
+          >
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Swings</Table.Th>
+                <Table.Th ta="right">Typical day</Table.Th>
+                <Table.Th ta="right">Worst dip</Table.Th>
+                <Table.Th ta="right">Return</Table.Th>
+                <Table.Th ta="right">Ended higher</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {backtest.stats.map((s) => (
+                <Table.Tr key={s.regime}>
+                  <Table.Td>
+                    <Badge
+                      color={regimeColor(s.regime)}
+                      variant={s.regime === regime ? "filled" : "light"}
+                      size="sm"
+                    >
+                      {s.regime}
+                    </Badge>
+                  </Table.Td>
+                  <Table.Td ta="right" fw={600}>
+                    {fmtMove(dailyMove(s.avgVol))}
+                  </Table.Td>
+                  <Table.Td ta="right" fw={600}>
+                    {fmtPct(s.avgDip)}
+                  </Table.Td>
+                  <Table.Td ta="right" c="dimmed">
+                    {fmtPct(s.avgReturn)}
+                  </Table.Td>
+                  <Table.Td ta="right" c="dimmed">
+                    {Math.round(s.winRate * 100)}%
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        </Table.ScrollContainer>
+        <Text size="xs" c="dimmed" mt="xs">
+          The label tells you how rough the ride may be, not which way prices
+          will go. Averages of past behavior, not a forecast.
+        </Text>
+      </Paper>
+
+      {/* Chart */}
+      <Paper
+        p="md"
+        radius={CARD_RADIUS}
+        withBorder
+        style={{ background: PANEL_BG }}
+      >
+        <Group justify="space-between" mb="sm">
+          <Group gap="xs" wrap="nowrap">
+            <Text size="sm" fw={500}>
+              {zoomed && visibleHistory.length > 0
+                ? `${fmtDate(visibleHistory[0].date)} – ${fmtDate(visibleHistory[visibleHistory.length - 1].date)}`
+                : "1-Year Chart"}
+            </Text>
+            {zoomed ? (
+              <Button
+                size="compact-xs"
+                variant="subtle"
+                color="gray"
+                leftSection={<IconZoomReset size={13} />}
+                onClick={() => setZoom(null)}
+              >
+                Reset
+              </Button>
+            ) : (
+              !isMobile && (
+                <Text size="xs" c="dimmed">
+                  · drag the chart or the handles below to zoom
+                </Text>
+              )
+            )}
+          </Group>
+          <Group gap="xs">
+            {(["price", "score", "rsi", "vix"] as const).map((mode) => (
+              <Button
+                key={mode}
+                size="xs"
+                variant={chartMode === mode ? "filled" : "subtle"}
+                color={chartMode === mode ? color : "gray"}
+                onClick={() => handleChartMode(mode)}
+              >
+                {mode === "price"
+                  ? "QQQ + MAs"
+                  : mode === "score"
+                    ? "Score"
+                    : mode.toUpperCase()}
+              </Button>
+            ))}
+          </Group>
+        </Group>
+        {/* Extra height over the old chart covers the brush strip below the axis */}
+        <Box h={isMobile ? 250 : 330} style={{ userSelect: "none" }}>
+          <ResponsiveContainer width="100%" height="100%">
+            <ComposedChart
+              data={chartData}
+              margin={{ top: 4, right: 8, bottom: 0, left: 0 }}
+              onMouseDown={(s, e) => {
+                // Grabbing a brush handle must not also start a plot selection.
+                const target = e?.target as Element | null;
+                if (target?.closest?.(".recharts-brush")) return;
+                if (typeof s?.activeLabel === "string") {
+                  setDragFrom(s.activeLabel);
+                  setDragTo(null);
+                }
+              }}
+              onMouseMove={(s) => {
+                if (dragFrom && typeof s?.activeLabel === "string")
+                  setDragTo(s.activeLabel);
+              }}
+              onMouseUp={commitZoom}
+              onMouseLeave={commitZoom}
+              onDoubleClick={() => setZoom(null)}
+            >
+              <CartesianGrid
+                strokeDasharray="3 3"
+                stroke="var(--mantine-color-dark-4)"
+              />
+              {regimeBands.map((b) => (
+                <ReferenceArea
+                  key={b.x1}
+                  x1={b.x1}
+                  x2={b.x2}
+                  fill={`var(--mantine-color-${regimeColor(b.regime)}-5)`}
+                  fillOpacity={0.07}
+                  stroke="none"
+                />
+              ))}
+              {dragFrom && dragTo && (
+                <ReferenceArea
+                  x1={dragFrom}
+                  x2={dragTo}
+                  fill={`var(--mantine-color-${color}-4)`}
+                  fillOpacity={0.18}
+                  stroke="none"
+                />
+              )}
+              <XAxis
+                dataKey="date"
+                tickFormatter={tickFormatter}
+                minTickGap={40}
+                fontSize={11}
+              />
+              <YAxis
+                fontSize={11}
+                width={chartMode === "price" ? 52 : 40}
+                tickFormatter={(v) =>
+                  chartMode === "price"
+                    ? `${v.toFixed(0)}%`
+                    : String(v.toFixed(0))
+                }
+                domain={
+                  chartMode === "rsi"
+                    ? [0, 100]
+                    : chartMode === "score"
+                      ? [SCORE_MIN, SCORE_MAX]
+                      : ["auto", "auto"]
+                }
+              />
+              <ChartTooltip
+                labelFormatter={(l) => fmtDate(String(l))}
+                contentStyle={{
+                  background: "var(--mantine-color-dark-7)",
+                  border: "none",
+                  borderRadius: 8,
+                }}
+              />
+              {chartMode === "price" && (
+                <>
+                  <Line
+                    type="monotone"
+                    dataKey="QQQ"
+                    stroke="var(--mantine-color-blue-4)"
+                    dot={false}
+                    strokeWidth={1.75}
+                    isAnimationActive={false}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="50 SMA"
+                    stroke="var(--mantine-color-orange-4)"
+                    dot={false}
+                    strokeWidth={1.25}
+                    strokeDasharray="4 2"
+                    isAnimationActive={false}
+                    connectNulls
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="200 SMA"
+                    stroke="var(--mantine-color-red-5)"
+                    dot={false}
+                    strokeWidth={1.25}
+                    strokeDasharray="4 2"
+                    isAnimationActive={false}
+                    connectNulls
+                  />
+                </>
+              )}
+              {chartMode === "score" && (
+                <>
+                  <ReferenceLine
+                    y={CALM_MIN}
+                    stroke="var(--mantine-color-teal-5)"
+                    strokeDasharray="3 3"
+                    label={{
+                      value: `Calm +${CALM_MIN}`,
+                      fill: "var(--mantine-color-teal-4)",
+                      fontSize: 10,
+                      position: "right",
+                    }}
+                  />
+                  <ReferenceLine
+                    y={ELEVATED_MIN}
+                    stroke="var(--mantine-color-red-5)"
+                    strokeDasharray="3 3"
+                    label={{
+                      value: "High",
+                      fill: "var(--mantine-color-red-4)",
+                      fontSize: 10,
+                      position: "right",
+                    }}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="Score"
+                    stroke="var(--mantine-color-grape-4)"
+                    fill="var(--mantine-color-grape-9)"
+                    fillOpacity={0.25}
+                    strokeWidth={1.75}
+                    isAnimationActive={false}
+                  />
+                </>
+              )}
+              {chartMode === "rsi" && (
+                <>
+                  <ReferenceLine
+                    y={70}
+                    stroke="var(--mantine-color-red-5)"
+                    strokeDasharray="3 3"
+                    label={{
+                      value: "70",
+                      fill: "var(--mantine-color-red-4)",
+                      fontSize: 10,
+                      position: "right",
+                    }}
+                  />
+                  <ReferenceLine
+                    y={40}
+                    stroke="var(--mantine-color-teal-5)"
+                    strokeDasharray="3 3"
+                    label={{
+                      value: "40",
+                      fill: "var(--mantine-color-teal-4)",
+                      fontSize: 10,
+                      position: "right",
+                    }}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="RSI"
+                    stroke="var(--mantine-color-violet-4)"
+                    dot={false}
+                    strokeWidth={1.5}
+                    isAnimationActive={false}
+                  />
+                </>
+              )}
+              {chartMode === "vix" && (
+                <>
+                  <ReferenceLine
+                    y={30}
+                    stroke="var(--mantine-color-red-5)"
+                    strokeDasharray="3 3"
+                    label={{
+                      value: "30",
+                      fill: "var(--mantine-color-red-4)",
+                      fontSize: 10,
+                      position: "right",
+                    }}
+                  />
+                  <ReferenceLine
+                    y={20}
+                    stroke="var(--mantine-color-yellow-5)"
+                    strokeDasharray="3 3"
+                    label={{
+                      value: "20",
+                      fill: "var(--mantine-color-yellow-4)",
+                      fontSize: 10,
+                      position: "right",
+                    }}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="VIX"
+                    stroke="var(--mantine-color-orange-4)"
+                    dot={false}
+                    strokeWidth={1.5}
+                    isAnimationActive={false}
+                    connectNulls
+                  />
+                </>
+              )}
+              <Brush
+                dataKey="date"
+                height={22}
+                travellerWidth={8}
+                stroke={`var(--mantine-color-${color}-5)`}
+                fill="var(--mantine-color-dark-8)"
+                startIndex={view.start}
+                endIndex={view.end}
+                tickFormatter={(v) => fmtDate(String(v))}
+                onChange={({ startIndex, endIndex }) => {
+                  if (startIndex == null || endIndex == null) return;
+                  setZoom(
+                    startIndex === 0 && endIndex === lastIndex
+                      ? null
+                      : { start: startIndex, end: endIndex },
+                  );
+                }}
+              />
+            </ComposedChart>
+          </ResponsiveContainer>
+        </Box>
+      </Paper>
+
+      {/* How the score is built: the seven signals and their scoring table */}
+      <Accordion variant="contained" radius={CARD_RADIUS}>
+        <Accordion.Item value="details">
+          <Accordion.Control>
+            <Text size="sm" fw={500}>
+              Details
+            </Text>
+            <Text size="xs" c="dimmed">
+              The seven signals behind the score, and how each is scored
+            </Text>
+          </Accordion.Control>
+          <Accordion.Panel>
+            <Stack gap="md">
       {/* Signal panels — 3 / 2 / 2 rows: trend | volatility | momentum+stress */}
       <Stack gap="md">
         {/* Row 1: Trend signals (3 cols) */}
@@ -880,372 +1263,6 @@ export default function SentimentPage() {
         </SimpleGrid>
       </Stack>
 
-      {/* Backtest — does the regime actually separate good days from bad? */}
-      <Paper
-        p="md"
-        radius={CARD_RADIUS}
-        withBorder
-        style={{ background: PANEL_BG }}
-      >
-        <Group justify="space-between" mb="xs">
-          <Text size="sm" fw={500}>
-            Regime backtest
-          </Text>
-          <Text size="xs" c="dimmed">
-            Forward {backtest.horizonDays}-day QQQ return by regime · since{" "}
-            {fmtDate(backtest.sampleFrom)}
-          </Text>
-        </Group>
-        <Table
-          verticalSpacing="xs"
-          horizontalSpacing="md"
-          fz="sm"
-          withRowBorders={false}
-        >
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th>Regime</Table.Th>
-              <Table.Th ta="right">Days</Table.Th>
-              <Table.Th ta="right">Avg fwd return</Table.Th>
-              <Table.Th ta="right">Win rate</Table.Th>
-              <Table.Th ta="right">Fwd volatility</Table.Th>
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {backtest.stats.map((s) => (
-              <Table.Tr key={s.regime}>
-                <Table.Td>
-                  <Badge
-                    color={regimeColor(s.regime)}
-                    variant="light"
-                    size="sm"
-                  >
-                    {s.regime}
-                  </Badge>
-                </Table.Td>
-                <Table.Td ta="right" c="dimmed">
-                  {s.count}
-                </Table.Td>
-                <Table.Td
-                  ta="right"
-                  fw={600}
-                  c={s.avgReturn >= 0 ? "teal.4" : "red.4"}
-                >
-                  {fmtPct(s.avgReturn)}
-                </Table.Td>
-                <Table.Td ta="right" c="dimmed">
-                  {Math.round(s.winRate * 100)}%
-                </Table.Td>
-                <Table.Td
-                  ta="right"
-                  fw={600}
-                  c={
-                    s.avgVol > 0.3
-                      ? "red.4"
-                      : s.avgVol > 0.2
-                        ? "yellow.4"
-                        : "teal.4"
-                  }
-                >
-                  {Math.round(s.avgVol * 100)}%
-                </Table.Td>
-              </Table.Tr>
-            ))}
-          </Table.Tbody>
-        </Table>
-        <Text size="xs" c="dimmed" mt="xs">
-          For a 3x ETF, <b>volatility</b> — not average direction — is the
-          threat: Risk-Off days carry far higher forward volatility (decay), and
-          win-rate falls, even though average return mean-reverts off washout
-          lows. Past behaviour, not a forecast.
-        </Text>
-      </Paper>
-
-      {/* Chart */}
-      <Paper
-        p="md"
-        radius={CARD_RADIUS}
-        withBorder
-        style={{ background: PANEL_BG }}
-      >
-        <Group justify="space-between" mb="sm">
-          <Group gap="xs" wrap="nowrap">
-            <Text size="sm" fw={500}>
-              {zoomed && visibleHistory.length > 0
-                ? `${fmtDate(visibleHistory[0].date)} – ${fmtDate(visibleHistory[visibleHistory.length - 1].date)}`
-                : "1-Year Chart"}
-            </Text>
-            {zoomed ? (
-              <Button
-                size="compact-xs"
-                variant="subtle"
-                color="gray"
-                leftSection={<IconZoomReset size={13} />}
-                onClick={() => setZoom(null)}
-              >
-                Reset
-              </Button>
-            ) : (
-              !isMobile && (
-                <Text size="xs" c="dimmed">
-                  · drag the chart or the handles below to zoom
-                </Text>
-              )
-            )}
-          </Group>
-          <Group gap="xs">
-            {(["price", "score", "rsi", "vix"] as const).map((mode) => (
-              <Button
-                key={mode}
-                size="xs"
-                variant={chartMode === mode ? "filled" : "subtle"}
-                color={chartMode === mode ? color : "gray"}
-                onClick={() => handleChartMode(mode)}
-              >
-                {mode === "price"
-                  ? "QQQ + MAs"
-                  : mode === "score"
-                    ? "Score"
-                    : mode.toUpperCase()}
-              </Button>
-            ))}
-          </Group>
-        </Group>
-        {/* Extra height over the old chart covers the brush strip below the axis */}
-        <Box h={isMobile ? 250 : 330} style={{ userSelect: "none" }}>
-          <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart
-              data={chartData}
-              margin={{ top: 4, right: 8, bottom: 0, left: 0 }}
-              onMouseDown={(s, e) => {
-                // Grabbing a brush handle must not also start a plot selection.
-                const target = e?.target as Element | null;
-                if (target?.closest?.(".recharts-brush")) return;
-                if (typeof s?.activeLabel === "string") {
-                  setDragFrom(s.activeLabel);
-                  setDragTo(null);
-                }
-              }}
-              onMouseMove={(s) => {
-                if (dragFrom && typeof s?.activeLabel === "string")
-                  setDragTo(s.activeLabel);
-              }}
-              onMouseUp={commitZoom}
-              onMouseLeave={commitZoom}
-              onDoubleClick={() => setZoom(null)}
-            >
-              <CartesianGrid
-                strokeDasharray="3 3"
-                stroke="var(--mantine-color-dark-4)"
-              />
-              {regimeBands.map((b) => (
-                <ReferenceArea
-                  key={b.x1}
-                  x1={b.x1}
-                  x2={b.x2}
-                  fill={`var(--mantine-color-${regimeColor(b.regime)}-5)`}
-                  fillOpacity={0.07}
-                  stroke="none"
-                />
-              ))}
-              {dragFrom && dragTo && (
-                <ReferenceArea
-                  x1={dragFrom}
-                  x2={dragTo}
-                  fill={`var(--mantine-color-${color}-4)`}
-                  fillOpacity={0.18}
-                  stroke="none"
-                />
-              )}
-              <XAxis
-                dataKey="date"
-                tickFormatter={tickFormatter}
-                minTickGap={40}
-                fontSize={11}
-              />
-              <YAxis
-                fontSize={11}
-                width={chartMode === "price" ? 52 : 40}
-                tickFormatter={(v) =>
-                  chartMode === "price"
-                    ? `${v.toFixed(0)}%`
-                    : String(v.toFixed(0))
-                }
-                domain={
-                  chartMode === "rsi"
-                    ? [0, 100]
-                    : chartMode === "score"
-                      ? [SCORE_MIN, SCORE_MAX]
-                      : ["auto", "auto"]
-                }
-              />
-              <ChartTooltip
-                labelFormatter={(l) => fmtDate(String(l))}
-                contentStyle={{
-                  background: "var(--mantine-color-dark-7)",
-                  border: "none",
-                  borderRadius: 8,
-                }}
-              />
-              {chartMode === "price" && (
-                <>
-                  <Line
-                    type="monotone"
-                    dataKey="QQQ"
-                    stroke="var(--mantine-color-blue-4)"
-                    dot={false}
-                    strokeWidth={1.75}
-                    isAnimationActive={false}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="50 SMA"
-                    stroke="var(--mantine-color-orange-4)"
-                    dot={false}
-                    strokeWidth={1.25}
-                    strokeDasharray="4 2"
-                    isAnimationActive={false}
-                    connectNulls
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="200 SMA"
-                    stroke="var(--mantine-color-red-5)"
-                    dot={false}
-                    strokeWidth={1.25}
-                    strokeDasharray="4 2"
-                    isAnimationActive={false}
-                    connectNulls
-                  />
-                </>
-              )}
-              {chartMode === "score" && (
-                <>
-                  <ReferenceLine
-                    y={RISK_ON_MIN}
-                    stroke="var(--mantine-color-teal-5)"
-                    strokeDasharray="3 3"
-                    label={{
-                      value: `Risk-On +${RISK_ON_MIN}`,
-                      fill: "var(--mantine-color-teal-4)",
-                      fontSize: 10,
-                      position: "right",
-                    }}
-                  />
-                  <ReferenceLine
-                    y={NEUTRAL_MIN}
-                    stroke="var(--mantine-color-red-5)"
-                    strokeDasharray="3 3"
-                    label={{
-                      value: "Risk-Off",
-                      fill: "var(--mantine-color-red-4)",
-                      fontSize: 10,
-                      position: "right",
-                    }}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="Score"
-                    stroke="var(--mantine-color-grape-4)"
-                    fill="var(--mantine-color-grape-9)"
-                    fillOpacity={0.25}
-                    strokeWidth={1.75}
-                    isAnimationActive={false}
-                  />
-                </>
-              )}
-              {chartMode === "rsi" && (
-                <>
-                  <ReferenceLine
-                    y={70}
-                    stroke="var(--mantine-color-red-5)"
-                    strokeDasharray="3 3"
-                    label={{
-                      value: "70",
-                      fill: "var(--mantine-color-red-4)",
-                      fontSize: 10,
-                      position: "right",
-                    }}
-                  />
-                  <ReferenceLine
-                    y={40}
-                    stroke="var(--mantine-color-teal-5)"
-                    strokeDasharray="3 3"
-                    label={{
-                      value: "40",
-                      fill: "var(--mantine-color-teal-4)",
-                      fontSize: 10,
-                      position: "right",
-                    }}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="RSI"
-                    stroke="var(--mantine-color-violet-4)"
-                    dot={false}
-                    strokeWidth={1.5}
-                    isAnimationActive={false}
-                  />
-                </>
-              )}
-              {chartMode === "vix" && (
-                <>
-                  <ReferenceLine
-                    y={30}
-                    stroke="var(--mantine-color-red-5)"
-                    strokeDasharray="3 3"
-                    label={{
-                      value: "30",
-                      fill: "var(--mantine-color-red-4)",
-                      fontSize: 10,
-                      position: "right",
-                    }}
-                  />
-                  <ReferenceLine
-                    y={20}
-                    stroke="var(--mantine-color-yellow-5)"
-                    strokeDasharray="3 3"
-                    label={{
-                      value: "20",
-                      fill: "var(--mantine-color-yellow-4)",
-                      fontSize: 10,
-                      position: "right",
-                    }}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="VIX"
-                    stroke="var(--mantine-color-orange-4)"
-                    dot={false}
-                    strokeWidth={1.5}
-                    isAnimationActive={false}
-                    connectNulls
-                  />
-                </>
-              )}
-              <Brush
-                dataKey="date"
-                height={22}
-                travellerWidth={8}
-                stroke={`var(--mantine-color-${color}-5)`}
-                fill="var(--mantine-color-dark-8)"
-                startIndex={view.start}
-                endIndex={view.end}
-                tickFormatter={(v) => fmtDate(String(v))}
-                onChange={({ startIndex, endIndex }) => {
-                  if (startIndex == null || endIndex == null) return;
-                  setZoom(
-                    startIndex === 0 && endIndex === lastIndex
-                      ? null
-                      : { start: startIndex, end: endIndex },
-                  );
-                }}
-              />
-            </ComposedChart>
-          </ResponsiveContainer>
-        </Box>
-      </Paper>
-
       {/* Scoring legend — generated from the shared tier tables */}
       <Paper
         p="md"
@@ -1308,15 +1325,15 @@ export default function SentimentPage() {
         <Group gap="md">
           {[
             {
-              label: `+${RISK_ON_MIN} to +${SCORE_MAX} → Risk-On`,
+              label: `+${CALM_MIN} to +${SCORE_MAX} → Calm`,
               color: "teal",
             },
             {
-              label: `${NEUTRAL_MIN} to +${RISK_ON_MIN - 1} → Neutral`,
+              label: `${ELEVATED_MIN} to +${CALM_MIN - 1} → Elevated`,
               color: "yellow",
             },
             {
-              label: `${SCORE_MIN} to ${NEUTRAL_MIN - 1} → Risk-Off`,
+              label: `${SCORE_MIN} to ${ELEVATED_MIN - 1} → High`,
               color: "red",
             },
           ].map(({ label, color }) => (
@@ -1326,10 +1343,15 @@ export default function SentimentPage() {
           ))}
         </Group>
         <Text size="xs" c="dimmed" mt="sm">
-          Regime changes use a 1-point hysteresis band to avoid day-to-day
-          whipsaw. Model output, not financial advice.
+          The label changes only after {CONFIRM_DAYS} closes in a row point the
+          same way, by at least a point when leaving Calm or High. Model output,
+          not financial advice.
         </Text>
       </Paper>
+            </Stack>
+          </Accordion.Panel>
+        </Accordion.Item>
+      </Accordion>
     </Stack>
   );
 }

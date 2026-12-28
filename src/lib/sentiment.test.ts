@@ -1,13 +1,16 @@
 import { describe, it, expect } from "vitest";
+import { fmtDate } from "./format";
 import {
   SCORE_MIN,
   SCORE_MAX,
-  RISK_ON_MIN,
-  NEUTRAL_MIN,
+  CALM_MIN,
+  ELEVATED_MIN,
   classifyRegime,
   computeSeries,
   backtestRegimes,
   daysInRegime,
+  completedDays,
+  regimeHint,
   type SeriesInput,
 } from "./sentiment";
 
@@ -22,20 +25,20 @@ describe("score range", () => {
 
 describe("classifyRegime", () => {
   it("classifies on raw thresholds with no prior regime", () => {
-    expect(classifyRegime(RISK_ON_MIN)).toBe("Risk-On");
-    expect(classifyRegime(NEUTRAL_MIN)).toBe("Neutral");
-    expect(classifyRegime(NEUTRAL_MIN - 1)).toBe("Risk-Off");
+    expect(classifyRegime(CALM_MIN)).toBe("Calm");
+    expect(classifyRegime(ELEVATED_MIN)).toBe("Elevated");
+    expect(classifyRegime(ELEVATED_MIN - 1)).toBe("High");
   });
 
   it("applies hysteresis so it doesn't whipsaw at the boundary", () => {
-    // Sitting at Risk-On, a one-point dip below the entry threshold holds.
-    expect(classifyRegime(RISK_ON_MIN - 1, "Risk-On")).toBe("Risk-On");
-    // Two points below flips to Neutral.
-    expect(classifyRegime(RISK_ON_MIN - 2, "Risk-On")).toBe("Neutral");
-    // Sitting at Risk-Off, a one-point rise above the exit threshold holds.
-    expect(classifyRegime(NEUTRAL_MIN + 1, "Risk-Off")).toBe("Risk-Off");
-    // Two points above leaves Risk-Off.
-    expect(classifyRegime(NEUTRAL_MIN + 2, "Risk-Off")).toBe("Neutral");
+    // Sitting at Calm, a one-point dip below the entry threshold holds.
+    expect(classifyRegime(CALM_MIN - 1, "Calm")).toBe("Calm");
+    // Two points below flips to Elevated.
+    expect(classifyRegime(CALM_MIN - 2, "Calm")).toBe("Elevated");
+    // Sitting at High, a one-point rise above the exit threshold holds.
+    expect(classifyRegime(ELEVATED_MIN + 1, "High")).toBe("High");
+    // Two points above leaves High.
+    expect(classifyRegime(ELEVATED_MIN + 2, "High")).toBe("Elevated");
   });
 });
 
@@ -72,17 +75,47 @@ describe("computeSeries", () => {
     expect(series).toHaveLength(290);
   });
 
-  it("reads Risk-On during the calm uptrend", () => {
+  it("reads Calm during the calm uptrend", () => {
     const calm = series[259]; // last calm day
-    expect(calm.regime).toBe("Risk-On");
+    expect(calm.regime).toBe("Calm");
     expect(calm.total).toBeGreaterThan(0);
   });
 
-  it("reads Risk-Off during the crash", () => {
+  it("reads High during the crash", () => {
     const crash = series[series.length - 1];
-    expect(crash.regime).toBe("Risk-Off");
+    expect(crash.regime).toBe("High");
     expect(crash.total).toBeLessThan(0);
     expect(crash.scores.term).toBeLessThan(0); // backwardation penalised
+  });
+});
+
+describe("label changes", () => {
+  const series = computeSeries(syntheticInput());
+
+  it("wait for three closes in a row", () => {
+    const change = series.findIndex((d, i) => i > 259 && d.regime !== "Calm");
+    expect(series[change - 1].pending?.days).toBe(2);
+    expect(series[change - 2].pending?.days).toBe(1);
+    expect(series[change - 3].pending).toBeNull();
+    expect(series[change].pending).toBeNull();
+  });
+
+  it("explain what it takes using the real thresholds", () => {
+    // From High, a score of +1 isn't enough: it takes +2
+    expect(regimeHint("High", null)).toContain("+2 or higher");
+    expect(classifyRegime(2, "High")).toBe("Elevated");
+    expect(regimeHint("Calm", null)).toContain("2 or lower");
+    expect(classifyRegime(2, "Calm")).toBe("Elevated");
+    expect(regimeHint("Calm", { regime: "High", days: 1 })).toBe("Leaning High: 1 of 3 closes needed to change.");
+  });
+});
+
+describe("completedDays", () => {
+  const bars = [{ date: "2026-12-24" }, { date: "2026-12-28" }];
+  it("leaves out today until the market has closed", () => {
+    expect(completedDays(bars, new Date("2026-12-28T17:00:00Z"))).toHaveLength(1); // noon ET
+    expect(completedDays(bars, new Date("2026-12-28T21:30:00Z"))).toHaveLength(2); // 4:30pm ET
+    expect(completedDays(bars, new Date("2026-12-29T02:00:00Z"))).toHaveLength(2); // 9pm ET, next day UTC
   });
 });
 
@@ -90,8 +123,8 @@ describe("backtestRegimes", () => {
   it("separates forward returns by regime in a trending series", () => {
     const series = computeSeries(syntheticInput());
     const bt = backtestRegimes(series, 10);
-    const on = bt.stats.find((s) => s.regime === "Risk-On");
-    const off = bt.stats.find((s) => s.regime === "Risk-Off");
+    const on = bt.stats.find((s) => s.regime === "Calm");
+    const off = bt.stats.find((s) => s.regime === "High");
     expect(on).toBeDefined();
     expect(off).toBeDefined();
     // Up-trend days look forward into more up-trend; crash days into more crash.
@@ -108,5 +141,11 @@ describe("daysInRegime", () => {
     const held = daysInRegime(series);
     expect(held).toBeGreaterThan(0);
     expect(held).toBeLessThanOrEqual(30); // crash lasted 30 days
+  });
+});
+
+describe("fmtDate", () => {
+  it("shows a bare date as that day in any time zone", () => {
+    expect(fmtDate("2026-12-24")).toBe("Dec 24, 2026");
   });
 });
