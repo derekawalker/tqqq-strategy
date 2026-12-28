@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { computeAccountGain } from "./accountGain";
-import type { Transaction } from "@/app/api/schwab/data/route";
+import type { Transaction } from "@/lib/accountData";
 
 const NOW = new Date("2026-07-08T12:00:00Z").getTime();
 

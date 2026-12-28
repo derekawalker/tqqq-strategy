@@ -4,6 +4,7 @@ import { getAccountHashes } from "@/lib/schwab/accounts";
 import { fetchAllOrders } from "@/lib/schwab/orders";
 import { getCached, setCached } from "@/lib/ttlCache";
 import { loadAccountHistory, optionOpenDates, type AccountHistory } from "@/lib/accountHistory";
+import { combineAccounts, type AccountBalance, type AccountSlice, type BrokerData, type Transaction } from "@/lib/accountData";
 import { singleFlight } from "@/lib/singleFlight";
 import {
   flattenOrders,
@@ -13,45 +14,10 @@ import {
   parseExpiredOptionOrder,
   parseOptionPositions,
   FilledOrder,
-  FilledOptionOrder,
   WorkingOrder,
   OptionPosition,
   ExpiredOptionOrder,
 } from "@/lib/schwab/parse";
-
-export interface AccountBalance {
-  accountNumber: string;
-  totalValue: number;
-  cash: number;
-  tqqqValue: number;
-  moneyMarketValue: number;  // SWVXX + SGOV
-  optionsValue: number;
-  otherValue: number;
-  availableFunds: number;
-  cashAvailableForTrading: number;
-}
-
-export interface Transaction {
-  activityId: number;
-  accountNumber: string;
-  time: string;
-  description: string;
-  symbol: string | null;
-  amount: number;
-  category: "dividend" | "interest" | "transfer";
-}
-
-export interface SchwabData {
-  filledOrders: FilledOrder[];
-  filledOptionOrders: FilledOptionOrder[];
-  expiredOptionOrders: ExpiredOptionOrder[];
-  workingOrders: WorkingOrder[];
-  tqqqShares: Record<string, number>;
-  tqqqAvgPrice: Record<string, number>;
-  optionPositions: OptionPosition[];
-  balances: AccountBalance[];
-  transactions: Transaction[];
-}
 
 const MONEY_MARKET_SYMBOLS = ["SWVXX", "SGOV"];
 
@@ -151,7 +117,7 @@ async function fetchHistory(accountNumber: string, hash: string, fromDate: Date,
   return { filled, filledOptions, expiredOptions, transactions };
 }
 
-async function fetchAccountData(accountNumber: string, hash: string, from365: string, to: string) {
+async function fetchAccountData(accountNumber: string, hash: string, from365: string, to: string): Promise<AccountSlice> {
   const [history, workingRes, pendingRes, positionsRes] = await Promise.all([
     loadAccountHistory("schwab", accountNumber, (f, t) => fetchHistory(accountNumber, hash, f, t)),
     schwabFetch(`/trader/v1/accounts/${hash}/orders?fromEnteredTime=${from365}&toEnteredTime=${to}&status=WORKING`),
@@ -208,13 +174,13 @@ async function fetchAccountData(accountNumber: string, hash: string, from365: st
     cashAvailableForTrading: account.currentBalances?.buyingPowerNonMarginableTrade ?? 0,
   } : null;
 
-  return { filled, filledOptions, expiredOptions, working, tqqqShares, tqqqAvgPrice, options, balance, transactions };
+  return { accountNumber, filled, filledOptions, expiredOptions, working, tqqqShares, tqqqAvgPrice, options, balance, transactions };
 }
 
 const CACHE_KEY = "schwab-data";
 const CACHE_TTL_MS = 30_000;
 
-async function buildData(): Promise<SchwabData> {
+async function buildData(): Promise<BrokerData> {
   const hashes = await getAccountHashes();
   const accounts = Object.entries(hashes);
 
@@ -222,39 +188,9 @@ async function buildData(): Promise<SchwabData> {
   const to = toSchwabTime(now);
   const from365 = toSchwabTime(new Date(now.getTime() - 365 * 24 * 60 * 60 * 1000));
 
-  const results = await Promise.all(
-    accounts.map(([accountNumber, hash]) => fetchAccountData(accountNumber, hash, from365, to))
+  return combineAccounts(
+    await Promise.all(accounts.map(([accountNumber, hash]) => fetchAccountData(accountNumber, hash, from365, to))),
   );
-
-  const filledOrders: FilledOrder[] = results
-    .flatMap((r) => r.filled)
-    .sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime());
-  const filledOptionOrders: FilledOptionOrder[] = results
-    .flatMap((r) => r.filledOptions)
-    .sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime());
-  const expiredOptionOrders: ExpiredOptionOrder[] = results
-    .flatMap((r) => r.expiredOptions)
-    .sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime());
-  const workingOrders: WorkingOrder[] = results
-    .flatMap((r) => r.working)
-    .sort((a, b) => new Date(b.enteredTime).getTime() - new Date(a.enteredTime).getTime());
-  const tqqqShares: Record<string, number> = Object.fromEntries(
-    accounts.map(([num], i) => [num, results[i].tqqqShares])
-  );
-  const tqqqAvgPrice: Record<string, number> = Object.fromEntries(
-    accounts.map(([num], i) => [num, results[i].tqqqAvgPrice])
-  );
-  const optionPositions: OptionPosition[] = results.flatMap((r) => r.options);
-  const balances: AccountBalance[] = results.map((r) => r.balance).filter((b): b is AccountBalance => b !== null);
-  const transactions: Transaction[] = results
-    .flatMap((r) => r.transactions)
-    .sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime());
-
-  const data: SchwabData = {
-    filledOrders, filledOptionOrders, expiredOptionOrders, workingOrders,
-    tqqqShares, tqqqAvgPrice, optionPositions, balances, transactions,
-  };
-  return data;
 }
 
 // Collapse concurrent cache misses: a page mount plus a manual refresh would
@@ -263,14 +199,14 @@ const buildDataOnce = singleFlight(buildData);
 
 export async function GET(req: Request) {
   if (process.env.DEMO_MODE === "true") {
-    return Response.json(DEMO_DATA satisfies SchwabData);
+    return Response.json(DEMO_DATA satisfies BrokerData);
   }
 
   // The manual "Refresh accounts" action sends ?fresh=1 to force a live pull; mount/focus refreshes
   // reuse the cached payload within the TTL to avoid re-scanning a year of history each time.
   const fresh = new URL(req.url).searchParams.get("fresh") === "1";
   if (!fresh) {
-    const cached = getCached<SchwabData>(CACHE_KEY, CACHE_TTL_MS);
+    const cached = getCached<BrokerData>(CACHE_KEY, CACHE_TTL_MS);
     if (cached) return Response.json(cached);
   }
 

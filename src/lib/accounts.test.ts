@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { deserializeAccount } from "./AppContext";
-import type { Account } from "./AppContext";
+import { deserializeAccount, mergeBrokerAccounts, type Account } from "./accounts";
 
 function makeAccount(overrides: Partial<Account["settings"]> = {}): Account {
   return {
@@ -67,5 +66,37 @@ describe("deserializeAccount", () => {
     expect(result.settings.sellPercentage).toBe(1.64);
     expect(result.accountNumber).toBe("123");
     expect(result.color).toBe("blue");
+  });
+});
+
+describe("mergeBrokerAccounts", () => {
+  const schwab: Account = { ...makeAccount(), accountNumber: "S1", color: "red" }; // legacy: no broker
+  const tasty: Account = { ...makeAccount(), accountNumber: "T1", color: "lime", broker: "tastytrade" };
+
+  it("keeps saved settings and color, and takes the broker's name", () => {
+    const [a] = mergeBrokerAccounts([schwab], [{ accountNumber: "S1", nickName: "Roth" }], "schwab");
+    expect(a).toEqual({ ...schwab, accountName: "Roth", broker: "schwab" });
+  });
+
+  it("leaves the other broker's accounts alone, Schwab first", () => {
+    const viaTasty = mergeBrokerAccounts([schwab, tasty], [{ accountNumber: "T1", nickName: "T" }], "tastytrade");
+    const viaSchwab = mergeBrokerAccounts([tasty, schwab], [{ accountNumber: "S1", nickName: "S" }], "schwab");
+    expect(viaTasty.map((a) => a.accountNumber)).toEqual(["S1", "T1"]);
+    expect(viaSchwab.map((a) => a.accountNumber)).toEqual(["S1", "T1"]);
+  });
+
+  it("gives a new account default settings and the next color", () => {
+    const out = mergeBrokerAccounts([schwab], [{ accountNumber: "T9", nickName: "New" }], "tastytrade");
+    expect(out[1]).toMatchObject({ accountNumber: "T9", color: "teal", settings: { initialCash: null, orderBuffer: 5 } });
+  });
+
+  it("is byte-identical when nothing changed, so it isn't re-saved", () => {
+    const same = mergeBrokerAccounts([tasty], [{ accountNumber: "T1", nickName: tasty.accountName }], "tastytrade");
+    expect(JSON.stringify(same)).toBe(JSON.stringify([tasty]));
+  });
+
+  it("ignores an empty report instead of dropping saved accounts", () => {
+    const prev = [schwab, tasty];
+    expect(mergeBrokerAccounts(prev, [], "schwab")).toBe(prev);
   });
 });

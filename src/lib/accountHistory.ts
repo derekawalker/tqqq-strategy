@@ -1,6 +1,6 @@
 import { after } from "next/server";
 import type { FilledOrder, FilledOptionOrder, ExpiredOptionOrder } from "@/lib/schwab/parse";
-import type { Transaction } from "@/app/api/schwab/data/route";
+import type { Transaction } from "@/lib/accountData";
 import { readSetting, writeSetting } from "@/lib/settings";
 
 /**

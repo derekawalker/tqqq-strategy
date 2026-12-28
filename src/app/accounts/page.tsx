@@ -14,9 +14,8 @@ import {
 import { Outfit } from "next/font/google";
 import { useApp } from "@/lib/context/AppContext";
 import type { Account } from "@/lib/context/AppContext";
-import type { FilledOrder, WorkingOrder } from "@/lib/schwab/parse";
-import type { AccountBalance } from "@/app/api/schwab/data/route";
-import { computeLevels, computeCurrentLevel, matchFill, matchOrder } from "@/lib/levels";
+import type { AccountBalance } from "@/lib/accountData";
+import { summarizeLevels, pendingBuyCost } from "@/lib/levels";
 import { computeAccountGain } from "@/lib/accountGain";
 import type { Level } from "@/lib/levels";
 import { fmt, createMask, toDateKey } from "@/lib/format";
@@ -55,68 +54,6 @@ interface AccountData {
   gainPct: number | null;
   annualROI: number | null;
   deposits: number;
-}
-
-// ── per-account computation helpers ──────────────────────────────────────
-
-function buildLevelsAndCurrentLevel(
-  account: Account,
-  filledOrders: FilledOrder[],
-): { levels: Level[]; currentLevel: number | null } {
-  const s = account.settings;
-  if (
-    !s.levelStartingCash ||
-    !s.initialLotPrice ||
-    !s.sellPercentage ||
-    !s.reductionFactor
-  ) {
-    return { levels: [], currentLevel: null };
-  }
-  const levels = computeLevels(
-    s.levelStartingCash,
-    s.initialLotPrice,
-    s.sellPercentage,
-    s.reductionFactor,
-  );
-  if (levels.every((l) => l.shares === 0))
-    return { levels: [], currentLevel: null };
-
-  const resetDate = s.levelResetDate ?? null;
-  const orders = filledOrders.filter(
-    (o) => o.accountNumber === account.accountNumber,
-  );
-  const relevant = resetDate
-    ? orders.filter((o) => new Date(o.time) >= resetDate)
-    : orders;
-
-  const currentLevel = computeCurrentLevel(levels, relevant);
-
-  return { levels, currentLevel };
-}
-
-function buildPendingBuyCost(
-  account: Account,
-  workingOrders: WorkingOrder[],
-  levels: Level[],
-  ownedLevels: Set<number>,
-): number | null {
-  if (levels.length === 0) return null;
-  const accountBuys = workingOrders.filter(
-    (o) => o.accountNumber === account.accountNumber && o.side === "BUY",
-  );
-
-  // Each level counts once even with duplicate orders on it.
-  const pendingIndices = new Set<number>();
-  for (const o of accountBuys) {
-    const idx = matchOrder(levels, "BUY", o.shares, o.limitPrice);
-    if (idx >= 0 && !ownedLevels.has(idx)) pendingIndices.add(idx);
-  }
-
-  let total = 0;
-  for (const idx of pendingIndices) {
-    total += levels[idx].shares * levels[idx].buyPrice;
-  }
-  return total;
 }
 
 // ── widgets ───────────────────────────────────────────────────────────────
@@ -674,9 +611,7 @@ function AccountsPageInner() {
   const toggleAccount = (accountNumber: string) =>
     setDisabledAccounts((prev) => {
       const next = new Set(prev);
-      next.has(accountNumber)
-        ? next.delete(accountNumber)
-        : next.add(accountNumber);
+      if (!next.delete(accountNumber)) next.add(accountNumber);
       localStorage.setItem(DISABLED_KEY, JSON.stringify([...next]));
       return next;
     });
@@ -687,47 +622,17 @@ function AccountsPageInner() {
         const balance =
           balances.find((b) => b.accountNumber === account.accountNumber) ??
           null;
-        const { levels, currentLevel } = buildLevelsAndCurrentLevel(
-          account,
-          allFilledOrders,
-        );
-
-        // Owned level indices for pending cost calculation
-        const resetDate = account.settings.levelResetDate ?? null;
-        const orders = allFilledOrders.filter(
-          (o) => o.accountNumber === account.accountNumber,
-        );
-        const relevant = resetDate
-          ? orders.filter((o) => new Date(o.time) >= resetDate)
-          : orders;
-        const lastFillSide = new Map<number, "BUY" | "SELL">();
-        for (const o of relevant) {
-          const idx = matchFill(levels, o);
-          if (idx === -1) continue;
-          if (!lastFillSide.has(idx)) lastFillSide.set(idx, o.side);
-        }
-        const ownedIndices = new Set(
-          [...lastFillSide.entries()]
-            .filter(([, s]) => s === "BUY")
-            .map(([i]) => i),
-        );
+        const own = <T extends { accountNumber: string }>(list: T[]) =>
+          list.filter((o) => o.accountNumber === account.accountNumber);
+        const fills = own(allFilledOrders);
+        const summary = summarizeLevels(account.settings, fills);
 
         const tqqqShares = allTqqqShares[account.accountNumber] ?? 0;
-        const positions = allOptionPositions.filter(
-          (o) => o.accountNumber === account.accountNumber,
-        );
+        const positions = own(allOptionPositions);
         const openOptions = positions.length;
-        const tradesToday = allFilledOrders.filter(
-          (o) =>
-            o.accountNumber === account.accountNumber &&
-            toDateKey(new Date(o.time)) === today,
+        const tradesToday = fills.filter(
+          (o) => toDateKey(new Date(o.time)) === today,
         ).length;
-        const pendingBuyCost = buildPendingBuyCost(
-          account,
-          allWorkingOrders,
-          levels,
-          ownedIndices,
-        );
         const cspCollateral = (() => {
           const puts = positions.filter(
             (p) => p.putCall === "PUT" && p.shortQty > 0,
@@ -754,12 +659,12 @@ function AccountsPageInner() {
         return {
           account,
           balance,
-          levels,
-          currentLevel,
+          levels: summary?.levels ?? [],
+          currentLevel: summary?.currentLevel ?? null,
           tqqqShares,
           openOptions,
           tradesToday,
-          pendingBuyCost,
+          pendingBuyCost: summary && pendingBuyCost(summary, own(allWorkingOrders)),
           cspCollateral,
           gain,
           gainPct,

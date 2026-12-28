@@ -1,4 +1,4 @@
-import type { Transaction } from "@/app/api/schwab/data/route";
+import type { Transaction } from "@/lib/accountData";
 
 export interface AccountGain {
   totalGain: number | null;

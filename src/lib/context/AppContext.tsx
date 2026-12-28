@@ -10,6 +10,7 @@ import {
   useCallback,
   ReactNode,
 } from "react";
+import { notifications } from "@mantine/notifications";
 import type {
   FilledOrder,
   FilledOptionOrder,
@@ -17,7 +18,21 @@ import type {
   WorkingOrder,
   OptionPosition,
 } from "@/lib/schwab/parse";
-import type { Transaction, AccountBalance } from "@/app/api/schwab/data/route";
+import {
+  EMPTY_BROKER_DATA,
+  dataForAccount,
+  mergeBrokerData,
+  type AccountBalance,
+  type BrokerData,
+  type Transaction,
+} from "@/lib/accountData";
+import {
+  deserializeAccount,
+  mergeBrokerAccounts,
+  type Account,
+  type AccountSettings,
+  type Broker,
+} from "@/lib/accounts";
 import {
   needsSnapshotUpdate,
   recordSnapshot,
@@ -25,6 +40,8 @@ import {
 } from "@/lib/balanceHistory";
 import { toDateKey } from "@/lib/format";
 export type {
+  Account,
+  AccountSettings,
   FilledOrder,
   FilledOptionOrder,
   ExpiredOptionOrder,
@@ -33,40 +50,6 @@ export type {
   Transaction,
   AccountBalance,
   BalanceSnapshot,
-};
-
-export interface AccountSettings {
-  initialCash: number | null;
-  levelStartingCash: number | null;
-  startingDate: Date | null;
-  initialLotPrice: number | null;
-  sellPercentage: number | null;
-  reductionFactor: number | null;
-  orderWarnBelow: number | null;
-  orderBuffer: number | null;
-  putSafetyLevels: number | null;
-  levelResetDate: Date | null;
-}
-
-export interface Account {
-  accountNumber: string;
-  accountName: string;
-  color: string;
-  broker?: "schwab" | "tastytrade";
-  settings: AccountSettings;
-}
-
-const DEFAULT_SETTINGS: AccountSettings = {
-  initialCash: null,
-  levelStartingCash: null,
-  startingDate: null,
-  initialLotPrice: null,
-  sellPercentage: null,
-  reductionFactor: null,
-  orderWarnBelow: 3,
-  orderBuffer: 5,
-  putSafetyLevels: 15,
-  levelResetDate: null,
 };
 
 export interface Quote {
@@ -96,9 +79,8 @@ export interface Alerts {
 
 interface AppContextValue {
   accounts: Account[];
-  setAccounts: (accounts: Account[]) => void;
   activeAccount: Account | null;
-  setActiveAccount: (account: Account | null) => void;
+  setActiveAccount: (account: Account) => void;
   updateAccountColor: (accountNumber: string, color: string) => void;
   updateAccountSettings: (
     accountNumber: string,
@@ -119,7 +101,7 @@ interface AppContextValue {
   schwabConnected: boolean | null; // null = loading
   checkSchwabAuth: () => Promise<void>;
   tastytradeConnected: boolean | null; // null = loading
-  checkTastytradeAuth: () => Promise<string | null>;
+  checkTastytradeAuth: () => Promise<void>;
   filledOrders: FilledOrder[];
   filledOptionOrders: FilledOptionOrder[];
   expiredOptionOrders: ExpiredOptionOrder[];
@@ -129,7 +111,6 @@ interface AppContextValue {
   tqqqShares: number;
   tqqqAvgPrice: number;
   allTqqqShares: Record<string, number>;
-  allTqqqAvgPrice: Record<string, number>;
   allFilledOrders: FilledOrder[];
   allWorkingOrders: WorkingOrder[];
   allOptionPositions: OptionPosition[];
@@ -143,326 +124,143 @@ interface AppContextValue {
   balanceHistory: BalanceSnapshot[];
 }
 
-const DEFAULT_ACCOUNTS: Account[] = [];
+/** Read a saved value. Throws on any failure, so "couldn't load" never looks like "nothing saved". */
+async function loadSetting<T>(key: string): Promise<T | null> {
+  const res = await fetch(`/api/settings?key=${key}`);
+  if (!res.ok) throw new Error(`Loading ${key} failed: ${res.status}`);
+  return (await res.json()).value ?? null;
+}
 
-export function deserializeAccount(a: Account): Account {
-  const raw = a.settings as unknown as Record<string, unknown>;
-  return {
-    ...a,
-    settings: {
-      ...a.settings,
-      // Migrate old field name → new field name
-      levelStartingCash:
-        a.settings.levelStartingCash ??
-        (raw.startingCash as number | null) ??
-        null,
-      startingDate: a.settings.startingDate
-        ? new Date(a.settings.startingDate)
-        : null,
-      levelResetDate: a.settings.levelResetDate
-        ? new Date(a.settings.levelResetDate)
-        : null,
-    },
-  };
+async function saveSetting(key: string, value: unknown): Promise<void> {
+  const res = await fetch("/api/settings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key, value }),
+  });
+  if (!res.ok) throw new Error(`Saving ${key} failed: ${res.status}`);
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: ReactNode }) {
-  // Start with empty defaults (matches SSR); init effect loads from Supabase before enabling writes
-  const [accounts, setAccounts] = useState<Account[]>(DEFAULT_ACCOUNTS);
-  const [activeAccount, setActiveAccount] = useState<Account | null>(
-    DEFAULT_ACCOUNTS[0] ?? null,
+  // Starts empty (matches SSR); the init effect loads the saved accounts.
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [activeNumber, setActiveNumber] = useState<string | null>(null);
+  const activeAccount = useMemo(
+    () => accounts.find((a) => a.accountNumber === activeNumber) ?? accounts[0] ?? null,
+    [accounts, activeNumber],
   );
-  // initialized becomes true after settings are loaded from the database — persists only fire after this
-  const [initialized, setInitialized] = useState(false);
-  // ref-based guard so the persist effects only fire on changes AFTER init, not during the initial load
-  const persistReadyRef = useRef(false);
-  // true only when Supabase returned at least one account on init — guards against overwriting real data
-  // with all-null defaults when the settings load fails (network hiccup, cold start, etc.)
-  const supabaseLoadedRef = useRef(false);
-  // Always-current accounts ref for the snapshot effect, whose closure captures accounts at the
-  // time refreshTick last changed — which may be before Tastytrade accounts are discovered.
-  // Without this, tastyNums would be built from a stale empty-accounts snapshot and the merge
-  // logic would incorrectly wipe Tastytrade option positions when Schwab data arrives.
-  const accountsRef = useRef(accounts);
+  const setActiveAccount = useCallback((a: Account) => setActiveNumber(a.accountNumber), []);
+
+  // What the database holds, as JSON. Null until the saved accounts have loaded, and nothing is
+  // written while it's null: saving after a failed load would replace real settings with defaults.
+  const savedAccountsRef = useRef<string | null>(null);
+  const savedNumberRef = useRef<string | null>(null);
 
   useEffect(() => {
-    accountsRef.current = accounts;
+    const json = JSON.stringify(accounts);
+    if (savedAccountsRef.current === null || savedAccountsRef.current === json) return;
+    savedAccountsRef.current = json;
+    saveSetting("accounts", accounts).catch(() => {
+      notifications.show({
+        color: "red",
+        title: "Settings not saved",
+        message: "Your last change couldn't be saved. Check your connection and save it again.",
+      });
+    });
   }, [accounts]);
 
-  // Persist accounts to Supabase whenever they change (after initial load)
   useEffect(() => {
-    if (!persistReadyRef.current) return;
-    // If the initial Supabase load failed, don't persist accounts that are entirely default settings.
-    // This prevents a failed init from overwriting real saved data with empty defaults.
-    // Only fields that default to null indicate real user configuration — orderBuffer, orderWarnBelow,
-    // and putSafetyLevels all have non-null defaults, so they don't count.
-    const hasRealSettings = accounts.some((a) =>
-      (Object.keys(DEFAULT_SETTINGS) as (keyof AccountSettings)[]).some(
-        (key) => DEFAULT_SETTINGS[key] === null && a.settings[key] !== null,
-      ),
-    );
-    if (!supabaseLoadedRef.current && !hasRealSettings) return;
-    fetch("/api/settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ key: "accounts", value: accounts }),
-    }).catch(() => {});
-  }, [accounts]);
-
-  // Persist active account selection to Supabase
-  useEffect(() => {
-    if (!persistReadyRef.current) return;
-    if (!activeAccount) return;
-    fetch("/api/settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        key: "activeAccountNumber",
-        value: activeAccount.accountNumber,
-      }),
-    }).catch(() => {});
-  }, [activeAccount]);
+    if (!activeNumber || activeNumber === savedNumberRef.current) return;
+    savedNumberRef.current = activeNumber;
+    saveSetting("activeAccountNumber", activeNumber).catch(() => {});
+  }, [activeNumber]);
 
   const [privacyMode, setPrivacyMode] = useState(false);
   const [lastRefreshed, setLastRefreshed] = useState<Date | null>(null);
   const [schwabConnected, setSchwabConnected] = useState<boolean | null>(null);
-  const [tastytradeConnected, setTastytradeConnected] = useState<
-    boolean | null
-  >(null);
+  const [tastytradeConnected, setTastytradeConnected] = useState<boolean | null>(null);
 
-  const syncAccountsFromSchwab = useCallback(
-    async (preferredAccountNumber?: string | null) => {
-      try {
-        const res = await fetch("/api/schwab/accounts");
-        const schwabAccounts = await res.json();
-        if (!Array.isArray(schwabAccounts)) return;
-
-        setAccounts((prev) => {
-          const colors = ["blue", "teal", "violet", "orange", "pink", "grape"];
-          const nonSchwab = prev.filter((a) => a.broker === "tastytrade"); // undefined = legacy schwab, exclude
-          const merged = schwabAccounts.map(
-            (sa: { accountNumber: string; nickName: string }, i: number) => {
-              const existing = prev.find(
-                (a) => a.accountNumber === sa.accountNumber,
-              );
-              return existing
-                ? {
-                    ...existing,
-                    accountName: sa.nickName,
-                    broker: "schwab" as const,
-                  }
-                : {
-                    accountNumber: sa.accountNumber,
-                    accountName: sa.nickName,
-                    color: colors[i % colors.length],
-                    broker: "schwab" as const,
-                    settings: { ...DEFAULT_SETTINGS },
-                  };
-            },
-          );
-          const allAccounts = [...merged, ...nonSchwab];
-          setActiveAccount((active) => {
-            const preferred = preferredAccountNumber ?? active?.accountNumber;
-            return (
-              allAccounts.find((a) => a.accountNumber === preferred) ??
-              allAccounts[0] ??
-              null
-            );
-          });
-          return allAccounts;
-        });
-      } catch {
-        // silently ignore — accounts remain as-is
-      }
-    },
-    [],
-  );
-
-  const syncAccountsFromTastytrade = useCallback(async (): Promise<
-    string | null
-  > => {
+  const syncAccounts = useCallback(async (broker: Broker) => {
     try {
-      const res = await fetch("/api/tastytrade/accounts");
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        return `accounts fetch failed (${res.status}): ${body.error ?? "unknown"}`;
+      const res = await fetch(`/api/${broker}/accounts`);
+      const reported = await res.json();
+      if (res.ok && Array.isArray(reported)) {
+        setAccounts((prev) => mergeBrokerAccounts(prev, reported, broker));
       }
-      const tastyAccounts = await res.json();
-      if (!Array.isArray(tastyAccounts)) return null;
-
-      setAccounts((prev) => {
-        const colors = ["blue", "teal", "violet", "orange", "pink", "grape"];
-        const nonTasty = prev.filter((a) => a.broker !== "tastytrade"); // keep schwab + legacy (undefined)
-        const merged = tastyAccounts.map(
-          (ta: { accountNumber: string; nickName: string }, i: number) => {
-            const existing = prev.find(
-              (a) => a.accountNumber === ta.accountNumber,
-            );
-            const colorIdx = nonTasty.length + i;
-            return existing
-              ? {
-                  ...existing,
-                  accountName: ta.nickName,
-                  broker: "tastytrade" as const,
-                }
-              : {
-                  accountNumber: ta.accountNumber,
-                  accountName: ta.nickName,
-                  color: colors[colorIdx % colors.length],
-                  broker: "tastytrade" as const,
-                  settings: { ...DEFAULT_SETTINGS },
-                };
-          },
-        );
-        return [...nonTasty, ...merged];
-      });
-      return null;
-    } catch (e) {
-      return e instanceof Error ? e.message : "unknown error";
+    } catch {
+      // accounts remain as-is
     }
   }, []);
 
-  const checkTastytradeAuth = useCallback(async (): Promise<string | null> => {
-    try {
-      const res = await fetch("/api/tastytrade/auth");
-      const data = await res.json();
-      const connected = data.connected === true;
-      setTastytradeConnected(connected);
-      if (connected) return await syncAccountsFromTastytrade();
-      return null;
-    } catch {
-      setTastytradeConnected(false);
-      return null;
-    }
-  }, [syncAccountsFromTastytrade]);
+  const checkTastytradeAuth = useCallback(async () => {
+    const connected = await fetch("/api/tastytrade/auth")
+      .then((r) => r.json())
+      .then((d) => d.connected === true)
+      .catch(() => false);
+    setTastytradeConnected(connected);
+    if (connected) await syncAccounts("tastytrade");
+  }, [syncAccounts]);
 
   const checkSchwabAuth = useCallback(async () => {
-    try {
-      const res = await fetch("/api/auth/status");
-      const data = await res.json();
-      const connected = data.authenticated === true;
-      setSchwabConnected(connected);
-      await checkTastytradeAuth();
-      if (connected) await syncAccountsFromSchwab();
-    } catch {
-      setSchwabConnected(false);
-    }
-  }, [checkTastytradeAuth, syncAccountsFromSchwab]);
+    const connected = await fetch("/api/auth/status")
+      .then((r) => r.json())
+      .then((d) => d.authenticated === true)
+      .catch(() => false);
+    setSchwabConnected(connected);
+    if (connected) await syncAccounts("schwab");
+  }, [syncAccounts]);
 
-  const [balanceHistory, setBalanceHistory] = useState<BalanceSnapshot[]>([]);
-  // Set to true in the same React batch as setBalanceHistory so the snapshot effect
-  // never sees persistReadyRef=true + balanceHistory=[] at the same time.
-  const [balanceHistoryLoaded, setBalanceHistoryLoaded] = useState(false);
+  // Null until loaded; the snapshot effect must not append to a history it hasn't seen.
+  const [balanceHistory, setBalanceHistory] = useState<BalanceSnapshot[] | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     async function init() {
-      // 1. Load accounts + saved active account + balance history from Supabase (source of truth)
-      let remoteAccounts: Account[] = [];
-      let savedNumber: string | null = null;
-      try {
-        const [accountsData, activeNumData, historyData] =
-          await Promise.allSettled([
-            fetch("/api/settings?key=accounts").then((r) => r.json()),
-            fetch("/api/settings?key=activeAccountNumber").then((r) =>
-              r.json(),
-            ),
-            fetch("/api/settings?key=balanceHistory").then((r) => r.json()),
-          ]);
-        if (!cancelled) {
-          if (
-            accountsData.status === "fulfilled" &&
-            accountsData.value?.value
-          ) {
-            remoteAccounts = (accountsData.value.value as Account[]).map(
-              deserializeAccount,
-            );
-            setAccounts(remoteAccounts);
-            supabaseLoadedRef.current = true;
-          }
-          if (
-            activeNumData.status === "fulfilled" &&
-            activeNumData.value?.value
-          ) {
-            savedNumber = activeNumData.value.value as string;
-          }
-          if (historyData.status === "fulfilled") {
-            if (Array.isArray(historyData.value?.value)) {
-              setBalanceHistory(historyData.value.value as BalanceSnapshot[]);
-            }
-            // Batched with setBalanceHistory so the snapshot effect never sees
-            // persistReadyRef=true with a stale (empty) balanceHistory.
-            setBalanceHistoryLoaded(true);
-          }
-        }
-      } catch {}
-
+      // 1. Saved settings first — broker accounts are merged into them.
+      const [savedAccounts, savedNumber, history] = await Promise.allSettled([
+        loadSetting<Account[]>("accounts"),
+        loadSetting<string>("activeAccountNumber"),
+        loadSetting<BalanceSnapshot[]>("balanceHistory"),
+      ]);
       if (cancelled) return;
-
-      // 2. Check both auth statuses in parallel — faster startup, no sequential blocking
-      try {
-        const [schwabRes, tastyRes] = await Promise.allSettled([
-          fetch("/api/auth/status").then((r) => r.json()),
-          fetch("/api/tastytrade/auth").then((r) => r.json()),
-        ]);
-        if (cancelled) return;
-
-        const connected =
-          schwabRes.status === "fulfilled" &&
-          schwabRes.value?.authenticated === true;
-        const tastyConnected =
-          tastyRes.status === "fulfilled" && tastyRes.value?.connected === true;
-        setSchwabConnected(connected);
-        setTastytradeConnected(tastyConnected);
-
-        if (tastyConnected) await syncAccountsFromTastytrade();
-        if (cancelled) return;
-        if (connected) {
-          await syncAccountsFromSchwab(savedNumber); // sets activeAccount internally
-        } else {
-          setActiveAccount(
-            (savedNumber
-              ? remoteAccounts.find((a) => a.accountNumber === savedNumber)
-              : null) ??
-              remoteAccounts[0] ??
-              null,
-          );
-        }
-      } catch {
-        if (!cancelled) {
-          setSchwabConnected(false);
-          setTastytradeConnected(false);
-          setActiveAccount(
-            (savedNumber
-              ? remoteAccounts.find((a) => a.accountNumber === savedNumber)
-              : null) ??
-              remoteAccounts[0] ??
-              null,
-          );
-        }
+      if (savedAccounts.status === "fulfilled") {
+        const loaded = (savedAccounts.value ?? []).map(deserializeAccount);
+        savedAccountsRef.current = JSON.stringify(loaded);
+        setAccounts(loaded);
+      } else {
+        notifications.show({
+          color: "red",
+          autoClose: false,
+          title: "Couldn't load your settings",
+          message: "Reload the page before changing anything — changes made now won't be saved.",
+        });
       }
-
-      // 3. Enable persistence writes now that initial load is complete
-      if (!cancelled) {
-        persistReadyRef.current = true;
-        setInitialized(true);
+      if (savedNumber.status === "fulfilled" && savedNumber.value) {
+        savedNumberRef.current = savedNumber.value;
+        setActiveNumber((n) => n ?? savedNumber.value);
       }
+      if (history.status === "fulfilled") setBalanceHistory(history.value ?? []);
 
-      // 4. Once per day, snapshot settings to settings_backups for recovery from accidental overwrites
+      // 2. Once per day, snapshot settings to settings_backups for recovery from accidental
+      // overwrites. Before the broker sync, so it captures what was saved last time.
       const today = toDateKey(new Date());
-      if (!cancelled && localStorage.getItem("settingsBackupDate") !== today) {
+      if (localStorage.getItem("settingsBackupDate") !== today) {
         fetch("/api/settings/backup", { method: "POST" })
-          .then(() => localStorage.setItem("settingsBackupDate", today))
+          .then((r) => {
+            if (r.ok) localStorage.setItem("settingsBackupDate", today);
+          })
           .catch(() => {});
       }
+
+      // 3. Broker connections, and any accounts they've added.
+      await Promise.all([checkTastytradeAuth(), checkSchwabAuth()]);
     }
     init();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [checkSchwabAuth, checkTastytradeAuth]);
   const [quote, setQuote] = useState<Quote>({
     price: 0,
     changePercent: 0,
@@ -477,28 +275,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Set by a user-initiated refresh so the next snapshot fetch bypasses the server-side TTL cache.
   // Consumed (and reset) by the snapshot effect; mount/focus refreshes leave it false to use cache.
   const forceFreshRef = useRef(false);
-  const [allFilledOrders, setAllFilledOrders] = useState<FilledOrder[]>([]);
-  const [allFilledOptionOrders, setAllFilledOptionOrders] = useState<
-    FilledOptionOrder[]
-  >([]);
-  const [allExpiredOptionOrders, setAllExpiredOptionOrders] = useState<
-    ExpiredOptionOrder[]
-  >([]);
-  const [allWorkingOrders, setAllWorkingOrders] = useState<WorkingOrder[]>([]);
-  const [allOptionPositions, setAllOptionPositions] = useState<
-    OptionPosition[]
-  >([]);
-  const [allTransactions, setAllTransactions] = useState<Transaction[]>([]);
-  const [allTqqqShares, setAllTqqqShares] = useState<Record<string, number>>(
-    {},
-  );
-  const [allTqqqAvgPrice, setAllTqqqAvgPrice] = useState<
-    Record<string, number>
-  >({});
+  const [schwabData, setSchwabData] = useState<BrokerData>(EMPTY_BROKER_DATA);
+  const [tastyData, setTastyData] = useState<BrokerData>(EMPTY_BROKER_DATA);
   // Each broker loads independently, so a page showing one account only waits on its own broker.
   const [schwabLoading, setSchwabLoading] = useState(false);
   const [tastyLoading, setTastyLoading] = useState(false);
-  const [allBalances, setAllBalances] = useState<AccountBalance[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -508,73 +289,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setSchwabLoading(true);
     setTastyLoading(true);
 
-    function mergeByTime<T>(a: T[] = [], b: T[] = [], key: keyof T): T[] {
-      return [...a, ...b].sort(
-        (x, y) =>
-          new Date(y[key] as string).getTime() -
-          new Date(x[key] as string).getTime(),
-      );
-    }
-
-    // Each broker owns the accounts it returns. When one broker's payload arrives we replace its
-    // own accounts' slices and retain the other broker's data from the previous state. Both fetches
-    // run through this one helper so the merge rules can't drift apart between them.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const applyData = (data: any, incomingIsTasty: boolean) => {
-      if (cancelled || !Array.isArray(data?.filledOrders)) return;
-      // Read from the ref at call time, not from the stale closure captured when the effect ran.
-      // The init effect may discover Tastytrade accounts after this effect has already started its
-      // fetches; reading the ref here ensures the correct account numbers are always used.
-      const tastyNums = new Set(
-        accountsRef.current
-          .filter((a) => a.broker === "tastytrade")
-          .map((a) => a.accountNumber),
-      );
-      const owns = (acct: string) =>
-        incomingIsTasty ? tastyNums.has(acct) : !tastyNums.has(acct);
-      const keepOther = <T extends { accountNumber: string }>(arr: T[]) =>
-        arr.filter((o) => !owns(o.accountNumber));
-      // For unsorted slices, keep the Schwab partition first to preserve prior ordering.
-      const concat = <T extends { accountNumber: string }>(
-        prev: T[],
-        incoming: T[],
-      ) =>
-        incomingIsTasty
-          ? [...keepOther(prev), ...incoming]
-          : [...incoming, ...keepOther(prev)];
-
-      setAllFilledOrders((prev) =>
-        mergeByTime(keepOther(prev), data.filledOrders ?? [], "time" as never),
-      );
-      setAllFilledOptionOrders((prev) =>
-        mergeByTime(
-          keepOther(prev),
-          data.filledOptionOrders ?? [],
-          "time" as never,
-        ),
-      );
-      setAllExpiredOptionOrders((prev) =>
-        mergeByTime(
-          keepOther(prev),
-          data.expiredOptionOrders ?? [],
-          "time" as never,
-        ),
-      );
-      setAllWorkingOrders((prev) =>
-        mergeByTime(
-          keepOther(prev),
-          data.workingOrders ?? [],
-          "enteredTime" as never,
-        ),
-      );
-      setAllOptionPositions((prev) => concat(prev, data.optionPositions ?? []));
-      setAllBalances((prev) => concat(prev, data.balances ?? []));
-      setAllTransactions((prev) =>
-        mergeByTime(keepOther(prev), data.transactions ?? [], "time" as never),
-      );
-      setAllTqqqShares((prev) => ({ ...prev, ...(data.tqqqShares ?? {}) }));
-      setAllTqqqAvgPrice((prev) => ({ ...prev, ...(data.tqqqAvgPrice ?? {}) }));
-    };
+    // An error payload keeps whatever loaded last.
+    const isBrokerData = (d: unknown): d is BrokerData =>
+      Array.isArray((d as BrokerData | null)?.filledOrders);
 
     // A user-initiated refresh bypasses the server cache; mount/focus reuse it. Read + reset here so
     // the flag applies to exactly this fetch cycle.
@@ -584,7 +301,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // Process each broker's data as soon as it arrives — neither blocks the other.
     fetch(`/api/schwab/data${freshParam}`)
       .then((r) => r.json())
-      .then((s) => applyData(s, false))
+      .then((d) => {
+        if (!cancelled && isBrokerData(d)) setSchwabData(d);
+      })
       .catch(() => {
         /* ignore */
       })
@@ -600,7 +319,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           checkTastytradeAuth();
           return;
         }
-        applyData(t, true);
+        if (isBrokerData(t)) setTastyData(t);
       })
       .catch(() => {
         /* ignore */
@@ -612,7 +331,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [refreshTick]);
+  }, [refreshTick, checkTastytradeAuth]);
+
+  const all = useMemo(() => mergeBrokerData(schwabData, tastyData), [schwabData, tastyData]);
+  const accountNumber = activeAccount?.accountNumber ?? null;
+  const own = useMemo(() => dataForAccount(all, accountNumber), [all, accountNumber]);
+  const allBalances = all.balances;
 
   const allSnapshotLoading = schwabLoading || tastyLoading;
   // Before the active account is known, either broker could own it.
@@ -629,8 +353,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (
       allSnapshotLoading ||
       allBalances.length === 0 ||
-      !persistReadyRef.current ||
-      !balanceHistoryLoaded
+      balanceHistory === null
     )
       return;
     const today = toDateKey(new Date());
@@ -646,66 +369,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // Runs at most once a day per account set, guarded by needsSnapshotUpdate above.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setBalanceHistory(next);
-    fetch("/api/settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ key: "balanceHistory", value: next }),
-    }).catch(() => {});
-  }, [allBalances, allSnapshotLoading, balanceHistory, balanceHistoryLoaded]);
+    saveSetting("balanceHistory", next).catch(() => {});
+  }, [allBalances, allSnapshotLoading, balanceHistory]);
 
-  const accountNumber = activeAccount?.accountNumber ?? null;
-  const filledOrders = useMemo(
-    () =>
-      accountNumber
-        ? allFilledOrders.filter((o) => o.accountNumber === accountNumber)
-        : [],
-    [allFilledOrders, accountNumber],
-  );
-  const workingOrders = useMemo(
-    () =>
-      accountNumber
-        ? allWorkingOrders.filter((o) => o.accountNumber === accountNumber)
-        : [],
-    [allWorkingOrders, accountNumber],
-  );
-  const optionPositions = useMemo(
-    () =>
-      accountNumber
-        ? allOptionPositions.filter((o) => o.accountNumber === accountNumber)
-        : [],
-    [allOptionPositions, accountNumber],
-  );
-  const filledOptionOrders = useMemo(
-    () =>
-      accountNumber
-        ? allFilledOptionOrders.filter((o) => o.accountNumber === accountNumber)
-        : [],
-    [allFilledOptionOrders, accountNumber],
-  );
-  const expiredOptionOrders = useMemo(
-    () =>
-      accountNumber
-        ? allExpiredOptionOrders.filter(
-            (o) => o.accountNumber === accountNumber,
-          )
-        : [],
-    [allExpiredOptionOrders, accountNumber],
-  );
-  const transactions = useMemo(
-    () =>
-      accountNumber
-        ? allTransactions.filter((t) => t.accountNumber === accountNumber)
-        : [],
-    [allTransactions, accountNumber],
-  );
-  const tqqqShares = useMemo(
-    () => (accountNumber ? (allTqqqShares[accountNumber] ?? 0) : 0),
-    [allTqqqShares, accountNumber],
-  );
-  const tqqqAvgPrice = useMemo(
-    () => (accountNumber ? (allTqqqAvgPrice[accountNumber] ?? 0) : 0),
-    [allTqqqAvgPrice, accountNumber],
-  );
   const [alerts, setAlerts] = useState<Alerts>({
     levelMatch: null,
     workingOrders: null,
@@ -722,9 +388,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
           a.accountNumber === accountNumber ? { ...a, color } : a,
         ),
       );
-      setActiveAccount((prev) =>
-        prev?.accountNumber === accountNumber ? { ...prev, color } : prev,
-      );
     },
     [],
   );
@@ -737,11 +400,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
             ? { ...a, settings: { ...a.settings, ...settings } }
             : a,
         ),
-      );
-      setActiveAccount((prev) =>
-        prev?.accountNumber === accountNumber
-          ? { ...prev, settings: { ...prev.settings, ...settings } }
-          : prev,
       );
     },
     [],
@@ -769,7 +427,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AppContextValue>(
     () => ({
       accounts,
-      setAccounts,
       activeAccount,
       setActiveAccount,
       updateAccountColor,
@@ -790,29 +447,32 @@ export function AppProvider({ children }: { children: ReactNode }) {
       checkSchwabAuth,
       tastytradeConnected,
       checkTastytradeAuth,
-      filledOrders,
-      filledOptionOrders,
-      expiredOptionOrders,
-      workingOrders,
-      optionPositions,
-      transactions,
-      tqqqShares,
-      tqqqAvgPrice,
-      allTqqqShares,
-      allTqqqAvgPrice,
-      allFilledOrders,
-      allWorkingOrders,
-      allOptionPositions,
-      allTransactions,
+      filledOrders: own.filledOrders,
+      filledOptionOrders: own.filledOptionOrders,
+      expiredOptionOrders: own.expiredOptionOrders,
+      workingOrders: own.workingOrders,
+      optionPositions: own.optionPositions,
+      transactions: own.transactions,
+      tqqqShares: accountNumber ? (all.tqqqShares[accountNumber] ?? 0) : 0,
+      tqqqAvgPrice: accountNumber ? (all.tqqqAvgPrice[accountNumber] ?? 0) : 0,
+      allTqqqShares: all.tqqqShares,
+      allFilledOrders: all.filledOrders,
+      allWorkingOrders: all.workingOrders,
+      allOptionPositions: all.optionPositions,
+      allTransactions: all.transactions,
       snapshotLoading,
       allSnapshotLoading,
-      balances: allBalances,
+      balances: all.balances,
       balancesLoading: snapshotLoading,
-      balanceHistory,
+      balanceHistory: balanceHistory ?? [],
     }),
     [
       accounts,
       activeAccount,
+      setActiveAccount,
+      accountNumber,
+      all,
+      own,
       updateAccountColor,
       updateAccountSettings,
       privacyMode,
@@ -828,23 +488,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       checkSchwabAuth,
       tastytradeConnected,
       checkTastytradeAuth,
-      filledOrders,
-      filledOptionOrders,
-      expiredOptionOrders,
-      workingOrders,
-      optionPositions,
-      transactions,
-      tqqqShares,
-      tqqqAvgPrice,
-      allTqqqShares,
-      allTqqqAvgPrice,
-      allFilledOrders,
-      allWorkingOrders,
-      allOptionPositions,
-      allTransactions,
       snapshotLoading,
       allSnapshotLoading,
-      allBalances,
       balanceHistory,
     ],
   );

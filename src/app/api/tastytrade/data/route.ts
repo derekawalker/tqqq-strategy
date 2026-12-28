@@ -3,6 +3,7 @@ import { getAccountNumbers } from "@/lib/tastytrade/positions";
 import { hasTastytradeCredentials } from "@/lib/tastytrade/config";
 import { getOptionMarks } from "@/lib/tastytrade/quotes";
 import {
+  mergePartialFills,
   parseFilledOrder,
   parseFilledOptionOrder,
   parseWorkingOrder,
@@ -15,7 +16,7 @@ import {
   OptionPosition,
   ExpiredOptionOrder,
 } from "@/lib/tastytrade/parse";
-import type { AccountBalance, Transaction, SchwabData } from "@/app/api/schwab/data/route";
+import { combineAccounts, type AccountBalance, type AccountSlice, type BrokerData, type Transaction } from "@/lib/accountData";
 import { getCached, setCached } from "@/lib/ttlCache";
 import { singleFlight } from "@/lib/singleFlight";
 import { loadAccountHistory, optionOpenDates, type AccountHistory } from "@/lib/accountHistory";
@@ -24,86 +25,6 @@ const CACHE_KEY = "tastytrade-data";
 const CACHE_TTL_MS = 30_000;
 
 const MONEY_MARKET_SYMBOLS = ["SGOV", "BIL", "SHV"];
-
-const PARTIAL_FILL_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
-
-/**
- * Tastytrade sometimes fills a single order in multiple separate order records
- * (e.g., 1 share + 221 shares for a 222-share level). Merge them into one so
- * matchLevel can identify the correct level.
- */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function mergePartialFills(orders: any[]): any[] {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const isTqqqEquity = (o: any) =>
-    (o.legs ?? []).some(
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (l: any) => l["instrument-type"] === "Equity" && l.symbol === "TQQQ",
-    );
-
-  const equity = orders
-    .filter(isTqqqEquity)
-    .sort((a, b) => {
-      const ta = new Date(a["terminal-at"] ?? a["received-at"] ?? 0).getTime();
-      const tb = new Date(b["terminal-at"] ?? b["received-at"] ?? 0).getTime();
-      return ta - tb;
-    });
-  const other = orders.filter((o) => !isTqqqEquity(o));
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const result: any[] = [];
-  const used = new Set<number>();
-
-  for (let i = 0; i < equity.length; i++) {
-    if (used.has(i)) continue;
-    const base = equity[i];
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const baseLeg = (base.legs ?? []).find((l: any) => l["instrument-type"] === "Equity" && l.symbol === "TQQQ");
-    const baseTime = new Date(base["terminal-at"] ?? base["received-at"] ?? 0).getTime();
-    const baseAction: string = baseLeg?.action ?? "";
-    const baseShares = parseFloat(base.quantity ?? "0");
-
-    const group = [i];
-    for (let j = i + 1; j < equity.length; j++) {
-      if (used.has(j)) continue;
-      const o = equity[j];
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const oLeg = (o.legs ?? []).find((l: any) => l["instrument-type"] === "Equity" && l.symbol === "TQQQ");
-      const oTime = new Date(o["terminal-at"] ?? o["received-at"] ?? 0).getTime();
-      if (oTime - baseTime > PARTIAL_FILL_WINDOW_MS) break;
-      if ((oLeg?.action ?? "") !== baseAction) continue;
-      // Two fills with the same share count are likely duplicate orders, not partial fills of one order.
-      if (parseFloat(o.quantity ?? "0") === baseShares) continue;
-      group.push(j);
-    }
-
-    if (group.length === 1) {
-      result.push(base);
-    } else {
-      // Merge all fills into a single synthetic order
-      const combinedFills = group.flatMap((idx) => {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const leg = (equity[idx].legs ?? []).find((l: any) => l["instrument-type"] === "Equity" && l.symbol === "TQQQ");
-        return leg?.fills ?? [];
-      });
-      result.push({
-        ...base,
-        status: "Filled",
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        legs: (base.legs ?? []).map((l: any) => {
-          if (l["instrument-type"] === "Equity" && l.symbol === "TQQQ") {
-            return { ...l, fills: combinedFills };
-          }
-          return l;
-        }),
-        "terminal-at": equity[group[group.length - 1]]["terminal-at"] ?? base["terminal-at"],
-      });
-      group.forEach((idx) => used.add(idx));
-    }
-  }
-
-  return [...other, ...result];
-}
 
 // The orders endpoint accepts per-page up to 200 (250 is rejected), which halves
 // the page count over a 365-day window.
@@ -184,7 +105,7 @@ async function fetchHistory(accountNumber: string, fromDate: Date, toDate: Date)
   return { filled, filledOptions, expiredOptions, transactions };
 }
 
-async function fetchAccountData(accountNumber: string) {
+async function fetchAccountData(accountNumber: string): Promise<AccountSlice> {
   const [history, workingRes, positionsRes, balanceRes] = await Promise.all([
     loadAccountHistory("tastytrade", accountNumber, (f, t) => fetchHistory(accountNumber, f, t)),
     tastyFetch(`/accounts/${accountNumber}/orders?status[]=Live&status[]=Pending&status[]=Received`),
@@ -214,9 +135,7 @@ async function fetchAccountData(accountNumber: string) {
     (p) => p["instrument-type"] === "Equity" && p.symbol === "TQQQ",
   );
   const tqqqShares: number = tqqqPos ? parseFloat(tqqqPos.quantity ?? "0") : 0;
-  const tqqqAvgPrice: number = tqqqPos
-    ? parseFloat(tqqqPos["average-open-price"] ?? "0")
-    : 0;
+  const tqqqAvgPrice: number = tqqqPos ? parseFloat(tqqqPos["average-open-price"] ?? "0") : 0;
 
   // Balance breakdown from positions
   let tqqqValue = 0, moneyMarketValue = 0, optionsValue = 0, otherValue = 0;
@@ -247,38 +166,19 @@ async function fetchAccountData(accountNumber: string) {
       }
     : null;
 
-  return { filled, filledOptions, expiredOptions, working, tqqqShares, tqqqAvgPrice, options: optionsRaw, balance, transactions };
+  return { accountNumber, filled, filledOptions, expiredOptions, working, tqqqShares, tqqqAvgPrice, options: optionsRaw, balance, transactions };
 }
 
-async function buildData(): Promise<SchwabData> {
+async function buildData(): Promise<BrokerData> {
   const accounts = await getAccountNumbers();
 
-  const results = await Promise.all(accounts.map((accountNumber) => fetchAccountData(accountNumber)));
+  const data = combineAccounts(await Promise.all(accounts.map(fetchAccountData)));
 
-  const filledOrders: FilledOrder[] = results
-    .flatMap((r) => r.filled)
-    .sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime());
-  const filledOptionOrders: FilledOptionOrder[] = results
-    .flatMap((r) => r.filledOptions)
-    .sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime());
-  const expiredOptionOrders: ExpiredOptionOrder[] = results
-    .flatMap((r) => r.expiredOptions)
-    .sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime());
-  const workingOrders: WorkingOrder[] = results
-    .flatMap((r) => r.working)
-    .sort((a, b) => new Date(b.enteredTime).getTime() - new Date(a.enteredTime).getTime());
-  const tqqqShares: Record<string, number> = Object.fromEntries(
-    accounts.map((num, i) => [num, results[i].tqqqShares]),
-  );
-  const tqqqAvgPrice: Record<string, number> = Object.fromEntries(
-    accounts.map((num, i) => [num, results[i].tqqqAvgPrice]),
-  );
   // One DXLink connection for every account's positions. Called per account this
   // opened a fresh WebSocket each time, since each account's symbol set missed
   // the marks cache.
-  const rawOptionPositions: OptionPosition[] = results.flatMap((r) => r.options);
-  const marks = await getOptionMarks(rawOptionPositions.map((p) => p.symbol));
-  const optionPositions: OptionPosition[] = rawOptionPositions.map((p) => {
+  const marks = await getOptionMarks(data.optionPositions.map((p) => p.symbol));
+  const optionPositions = data.optionPositions.map((p) => {
     const mark = marks.get(p.symbol);
     if (mark === undefined) return p;
     const marketValue = p.shortQty > 0
@@ -286,25 +186,7 @@ async function buildData(): Promise<SchwabData> {
       : mark * 100 * p.longQty;
     return { ...p, marketValue };
   });
-  const balances: AccountBalance[] = results
-    .map((r) => r.balance)
-    .filter((b): b is AccountBalance => b !== null);
-  const transactions: Transaction[] = results
-    .flatMap((r) => r.transactions)
-    .sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime());
-
-  const data: SchwabData = {
-    filledOrders,
-    filledOptionOrders,
-    expiredOptionOrders,
-    workingOrders,
-    tqqqShares,
-    tqqqAvgPrice,
-    optionPositions,
-    balances,
-    transactions,
-  };
-  return data;
+  return { ...data, optionPositions };
 }
 
 // Collapse concurrent cache misses: a page mount plus a manual refresh would
@@ -319,7 +201,7 @@ export async function GET(req: Request) {
   // ?fresh=1 (manual refresh) forces a live pull; otherwise reuse the cached payload within the TTL.
   const fresh = new URL(req.url).searchParams.get("fresh") === "1";
   if (!fresh) {
-    const cached = getCached<SchwabData>(CACHE_KEY, CACHE_TTL_MS);
+    const cached = getCached<BrokerData>(CACHE_KEY, CACHE_TTL_MS);
     if (cached) return Response.json(cached);
   }
 

@@ -1,3 +1,5 @@
+import type { AccountSettings } from "./accounts";
+
 export interface Level {
   n: number;
   buyPrice: number;
@@ -135,17 +137,22 @@ export function matchFill(levels: Level[], o: FillOrder): number {
   return matchPriceThenShares(levels, o.side, o.shares, o.limitPrice ?? o.fillPrice);
 }
 
+/** Side of the most recent fill on each level. `orders` must be sorted newest first. */
+function lastFillSides(levels: Level[], orders: FillOrder[]): Map<number, "BUY" | "SELL"> {
+  const lastFillSide = new Map<number, "BUY" | "SELL">();
+  for (const o of orders) {
+    const idx = matchFill(levels, o);
+    if (idx !== -1 && !lastFillSide.has(idx)) lastFillSide.set(idx, o.side);
+  }
+  return lastFillSide;
+}
+
 /**
  * Given a list of fills (sorted newest first) and computed levels, returns the
  * current level index (highest owned level), or -1 if nothing is owned.
  */
 export function computeCurrentLevel(levels: Level[], orders: FillOrder[]): number {
-  const lastFillSide = new Map<number, "BUY" | "SELL">();
-  for (const o of orders) {
-    const idx = matchFill(levels, o);
-    if (idx === -1) continue;
-    if (!lastFillSide.has(idx)) lastFillSide.set(idx, o.side);
-  }
+  const lastFillSide = lastFillSides(levels, orders);
 
   const ownedIndices = new Set(
     [...lastFillSide.entries()].filter(([, side]) => side === "BUY").map(([i]) => i)
@@ -182,6 +189,51 @@ export function computeLevels(
     const sellPrice = buyPrice * (1 + sellPercentage / 100);
     return { n, buyPrice, sellPrice, shares, cost, purchased: false };
   });
+}
+
+export interface LevelsSummary {
+  levels: Level[];
+  currentLevel: number;
+  /** Levels whose most recent fill was a buy, down to the current level. */
+  ownedLevels: Level[];
+}
+
+/**
+ * An account's ladder and what it holds, from its settings and its own fills (newest first).
+ * Null when the ladder isn't configured, or is configured so small every level rounds to 0 shares.
+ */
+export function summarizeLevels(
+  s: Pick<
+    AccountSettings,
+    "levelStartingCash" | "initialLotPrice" | "sellPercentage" | "reductionFactor" | "levelResetDate"
+  >,
+  fills: (FillOrder & { time: string })[],
+): LevelsSummary | null {
+  if (!s.levelStartingCash || !s.initialLotPrice || !s.sellPercentage || !s.reductionFactor) return null;
+  const levels = computeLevels(s.levelStartingCash, s.initialLotPrice, s.sellPercentage, s.reductionFactor);
+  if (levels.every((l) => l.shares === 0)) return null;
+
+  const resetDate = s.levelResetDate;
+  const relevant = resetDate ? fills.filter((o) => new Date(o.time) >= resetDate) : fills;
+  const currentLevel = computeCurrentLevel(levels, relevant);
+  const sides = lastFillSides(levels, relevant);
+  const ownedLevels = levels.filter((_, i) => sides.get(i) === "BUY" && i <= currentLevel);
+  return { levels, currentLevel, ownedLevels };
+}
+
+/** Cost of the levels waiting on an open buy order: each unowned level once, even with duplicates. */
+export function pendingBuyCost(
+  { levels, ownedLevels }: LevelsSummary,
+  workingOrders: { side: "BUY" | "SELL"; shares: number; limitPrice: number }[],
+): number {
+  const owned = new Set(ownedLevels.map((l) => l.n));
+  const pending = new Set<number>();
+  for (const o of workingOrders) {
+    if (o.side !== "BUY") continue;
+    const idx = matchOrder(levels, "BUY", o.shares, o.limitPrice);
+    if (idx !== -1 && !owned.has(idx)) pending.add(idx);
+  }
+  return [...pending].reduce((sum, i) => sum + levels[i].cost, 0);
 }
 
 /** Dollars the next grid's level-0 buy sits above the old level-0 sell. */

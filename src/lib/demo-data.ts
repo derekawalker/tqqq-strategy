@@ -1,4 +1,4 @@
-import type { SchwabData } from "@/app/api/schwab/data/route";
+import type { BrokerData } from "@/lib/accountData";
 import type { SchwabAccount } from "@/app/api/schwab/accounts/route";
 import type { Account } from "@/lib/context/AppContext";
 
@@ -104,7 +104,7 @@ export const DEMO_ACCOUNT_CONFIG: Account[] = [
 //   currently holding L0(re)+L1(re)+L3-L12 + 3 working orders; open options
 //   include 1 deep ITM put ($57) and 2 OTM
 // ---------------------------------------------------------------------------
-export const DEMO_DATA: SchwabData = {
+export const DEMO_DATA: BrokerData = {
   filledOrders: [
     // ── Account A ────────────────────────────────────────────────────────────
     // First pass: accumulated L0–L8 as price declined

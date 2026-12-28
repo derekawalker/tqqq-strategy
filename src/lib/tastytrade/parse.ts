@@ -44,12 +44,63 @@ function legFillTotals(leg: any): { totalValue: number; totalQty: number } {
   return { totalValue, totalQty };
 }
 
+const PARTIAL_FILL_WINDOW_MS = 10 * 60 * 1000;
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const tqqqLeg = (order: any) =>
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  (order.legs ?? []).find((l: any) => l["instrument-type"] === "Equity" && l.symbol === "TQQQ");
+
+/**
+ * tastytrade sometimes splits one order across several order records (1 share + 221 shares of a
+ * 222-share level). Merge those back into one lot.
+ *
+ * Only records with the same limit price are pieces of one order: neighbouring levels rest at
+ * different prices, so when several fill within minutes on a gap they must stay separate lots.
+ * Two records with the same share count are duplicate orders, not pieces, and also stay separate.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function mergePartialFills(orders: any[]): any[] {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const timeOf = (o: any) => new Date(o["terminal-at"] ?? o["received-at"] ?? 0).getTime();
+  const other = orders.filter((o) => !tqqqLeg(o));
+  const equity = orders.filter(tqqqLeg).sort((a, b) => timeOf(a) - timeOf(b));
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const groups: any[][] = [];
+  for (const o of equity) {
+    const group = groups.find(
+      ([base]) =>
+        timeOf(o) - timeOf(base) <= PARTIAL_FILL_WINDOW_MS &&
+        tqqqLeg(o).action === tqqqLeg(base).action &&
+        parseFloat(o.price ?? "0") === parseFloat(base.price ?? "0") &&
+        parseFloat(o.quantity ?? "0") !== parseFloat(base.quantity ?? "0"),
+    );
+    if (group) group.push(o);
+    else groups.push([o]);
+  }
+
+  return [
+    ...other,
+    ...groups.map((group) => {
+      const [base] = group;
+      if (group.length === 1) return base;
+      const fills = group.flatMap((o) => tqqqLeg(o).fills ?? []);
+      return {
+        ...base,
+        status: "Filled",
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        legs: base.legs.map((l: any) => (l === tqqqLeg(base) ? { ...l, fills } : l)),
+        "terminal-at": group[group.length - 1]["terminal-at"] ?? base["terminal-at"],
+      };
+    }),
+  ];
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function parseFilledOrder(order: any, accountNumber: string): FilledOrder | null {
   if (order.status !== "Filled") return null;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const legs: any[] = order.legs ?? [];
-  const leg = legs.find((l) => l["instrument-type"] === "Equity" && l.symbol === "TQQQ");
+  const leg = tqqqLeg(order);
   if (!leg) return null;
 
   const { totalValue, totalQty } = legFillTotals(leg);
@@ -57,12 +108,14 @@ export function parseFilledOrder(order: any, accountNumber: string): FilledOrder
 
   const side: "BUY" | "SELL" = (leg.action as string).startsWith("Buy") ? "BUY" : "SELL";
   const fillPrice = totalValue / totalQty;
+  const limitPrice = parseFloat(order.price ?? "");
   return {
     orderId: order.id,
     accountNumber,
     side,
     shares: totalQty,
     fillPrice,
+    ...(limitPrice > 0 && { limitPrice }),
     total: fillPrice * totalQty,
     fees: 0,
     time: order["terminal-at"] ?? order["received-at"],
@@ -105,9 +158,7 @@ export function parseFilledOptionOrder(order: any, accountNumber: string): Fille
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function parseWorkingOrder(order: any, accountNumber: string): WorkingOrder | null {
   if (!["Live", "Pending", "Received", "Routed"].includes(order.status)) return null;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const legs: any[] = order.legs ?? [];
-  const leg = legs.find((l) => l["instrument-type"] === "Equity" && l.symbol === "TQQQ");
+  const leg = tqqqLeg(order);
   if (!leg) return null;
   const side: "BUY" | "SELL" = (leg.action as string).startsWith("Buy") ? "BUY" : "SELL";
   return {

@@ -63,11 +63,12 @@ export default function PushNotificationSettings() {
         applicationServerKey: urlBase64ToUint8Array(publicKey) as BufferSource,
       });
       const json = sub.toJSON();
-      await fetch("/api/push/subscribe", {
+      const res = await fetch("/api/push/subscribe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ endpoint: json.endpoint, keys: json.keys }),
       });
+      if (!res.ok) throw new Error("Couldn't save the subscription — try again");
       setStatus("on");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to enable notifications");
