@@ -4,14 +4,14 @@ import { useState, useMemo, useEffect, useCallback } from "react";
 import { useMediaQuery } from "@mantine/hooks";
 import {
   Paper, Stack, Text, Group, SegmentedControl, Center,
-  Button, Alert, Loader, Table, Badge,
+  Button, Alert, Loader, Table, Badge, Modal,
 } from "@mantine/core";
 import { IconAlertTriangle, IconHistory } from "@tabler/icons-react";
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, Customized } from "recharts";
 import { useApp } from "@/lib/context/AppContext";
 import { useAccountColor } from "@/lib/hooks/useAccountColor";
 import { getAccountSeries, type HistoryRange } from "@/lib/balanceHistory";
-import { fmt, fmtDateKey, toDateKey, createMask } from "@/lib/format";
+import { fmt, fmtMoney, fmtDateKey, toDateKey, createMask } from "@/lib/format";
 
 const RANGE_OPTIONS: { label: string; value: HistoryRange }[] = [
   { label: "1M", value: "1m" },
@@ -27,12 +27,12 @@ interface BackupEntry {
   keys: string[];
 }
 
-function RestorePanel({ onRestored }: { onRestored: () => void }) {
+function RestorePanel({ currentDays }: { currentDays: number }) {
   const [backups, setBackups] = useState<BackupEntry[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [restoring, setRestoring] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState(false);
+  const [confirming, setConfirming] = useState<BackupEntry | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -62,25 +62,36 @@ function RestorePanel({ onRestored }: { onRestored: () => void }) {
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error ?? "Restore failed");
-      setSuccess(true);
-      onRestored();
+      // The app still holds the old history and would save it over the restored one tomorrow
+      window.location.reload();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Restore failed");
-    } finally {
       setRestoring(null);
     }
   }
 
-  if (success) {
-    return (
-      <Alert color="teal" icon={<IconHistory size={16} />} radius="md">
-        History restored — reload the page to see it.
-      </Alert>
-    );
-  }
-
   return (
     <Paper p="md" withBorder radius="md">
+      <Modal opened={confirming !== null} onClose={() => setConfirming(null)} title="Restore balance history?" size="sm">
+        <Stack gap="md">
+          <Text size="sm">
+            This replaces the {currentDays} day{currentDays !== 1 ? "s" : ""} of history you have now with the{" "}
+            {confirming?.balanceHistoryCount} in the {confirming?.date} backup, then reloads the page.
+          </Text>
+          <Group justify="flex-end">
+            <Button variant="default" onClick={() => setConfirming(null)}>Cancel</Button>
+            <Button
+              color="red"
+              onClick={() => {
+                if (confirming) restore(confirming.date);
+                setConfirming(null);
+              }}
+            >
+              Replace history
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
       <Stack gap="sm">
         <Group justify="space-between">
           <Text size="sm" fw={600}>Restore from backup</Text>
@@ -129,7 +140,7 @@ function RestorePanel({ onRestored }: { onRestored: () => void }) {
                       variant="light"
                       loading={restoring === b.date}
                       disabled={restoring !== null || b.balanceHistoryCount === 0}
-                      onClick={() => restore(b.date)}
+                      onClick={() => setConfirming(b)}
                     >
                       Restore
                     </Button>
@@ -203,7 +214,7 @@ export default function HistoryPage() {
       </Group>
 
       {showRestore && (
-        <RestorePanel onRestored={() => setShowRestore(false)} />
+        <RestorePanel currentDays={balanceHistory.length} />
       )}
 
       <Paper p={isMobile ? "xs" : "md"}>
@@ -238,7 +249,7 @@ export default function HistoryPage() {
                 <Text size="sm" fw={700}>{mask(`$${fmt(series[0].value, 0)}`)}</Text>
               ) : (
                 <Text size="sm" fw={700} c={changeColor}>
-                  {mask(`${changeSign}$${fmt(change, 0)} (${changeSign}${fmt(changePercent, 1)}%)`)}
+                  {mask(`${fmtMoney(change, true, 0)} (${changeSign}${fmt(changePercent, 1)}%)`)}
                 </Text>
               )}
             </Group>

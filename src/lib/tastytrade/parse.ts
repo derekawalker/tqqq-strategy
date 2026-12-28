@@ -88,6 +88,7 @@ export function mergePartialFills(orders: any[]): any[] {
       const fills = group.flatMap((o) => tqqqLeg(o).fills ?? []);
       return {
         ...base,
+        mergedIds: group.map((o) => o.id),
         status: "Filled",
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         legs: base.legs.map((l: any) => (l === tqqqLeg(base) ? { ...l, fills } : l)),
@@ -98,7 +99,7 @@ export function mergePartialFills(orders: any[]): any[] {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function parseFilledOrder(order: any, accountNumber: string): FilledOrder | null {
+export function parseFilledOrder(order: any, accountNumber: string, fees?: Map<string, number>): FilledOrder | null {
   if (order.status !== "Filled") return null;
   const leg = tqqqLeg(order);
   if (!leg) return null;
@@ -117,13 +118,13 @@ export function parseFilledOrder(order: any, accountNumber: string): FilledOrder
     fillPrice,
     ...(limitPrice > 0 && { limitPrice }),
     total: fillPrice * totalQty,
-    fees: 0,
+    fees: orderFees(fees, order, leg.symbol),
     time: order["terminal-at"] ?? order["received-at"],
   };
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function parseFilledOptionOrder(order: any, accountNumber: string): FilledOptionOrder[] {
+export function parseFilledOptionOrder(order: any, accountNumber: string, fees?: Map<string, number>): FilledOptionOrder[] {
   if (order.status !== "Filled") return [];
   const result: FilledOptionOrder[] = [];
   for (const leg of order.legs ?? []) {
@@ -148,7 +149,7 @@ export function parseFilledOptionOrder(order: any, accountNumber: string): Fille
       contracts: totalQty,
       fillPrice,
       total: isDebit ? -gross : gross,
-      fees: 0,
+      fees: orderFees(fees, order, sym),
       time: order["terminal-at"] ?? order["received-at"],
     });
   }
@@ -213,27 +214,60 @@ export function parseOptionPosition(
   };
 }
 
+// The contract's fields sit on the transaction itself: unlike an order, it has no legs.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function parseExpiredOptionOrder(tx: any, accountNumber: string): ExpiredOptionOrder | null {
   if (tx["transaction-type"] !== "Receive Deliver") return null;
-  if (tx["transaction-sub-type"] !== "Expiration") return null;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const legs: any[] = tx.legs ?? [];
-  const leg = legs.find((l) => {
-    const sym: string = l.symbol ?? "";
-    return (
-      isReadableOptionType(l["instrument-type"]) &&
-      isTrackedOptionUnderlying(sym.slice(0, 6).trim())
-    );
-  });
-  if (!leg) return null;
+  const subType: string = tx["transaction-sub-type"] ?? "";
+  if (!["Expiration", "Assignment", "Exercise"].includes(subType)) return null;
+  const symbol: string = tx.symbol ?? "";
+  if (!isReadableOptionType(tx["instrument-type"]) || !isTrackedOptionUnderlying(symbol.slice(0, 6).trim())) return null;
+  const contracts = Math.abs(parseFloat(tx.quantity ?? "0"));
+  if (!(contracts > 0)) return null;
+  const side =
+    subType === "Assignment" || tx.action === "Buy to Close" ? "sold"
+    : subType === "Exercise" || tx.action === "Sell to Close" ? "bought"
+    : undefined;
   return {
     activityId: tx.id,
     accountNumber,
-    symbol: (leg.symbol as string).trim(),
-    contracts: Math.abs(parseFloat(leg.quantity ?? "1")),
+    ...(side && { side }),
+    ...(subType !== "Expiration" && { how: subType === "Assignment" ? "assigned" : "exercised" }),
+    symbol: symbol.trim(),
+    contracts,
     time: tx["executed-at"],
   };
+}
+
+const FEE_FIELDS = ["commission", "clearing-fees", "regulatory-fees", "proprietary-index-option-fees"];
+const feeKey = (orderId: unknown, symbol: string) => `${orderId}|${symbol.trim()}`;
+
+/**
+ * What each order cost in fees, per symbol it traded (negative). Orders don't carry their fees;
+ * only the Trade transactions they filled as do.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function feesByOrder(trades: any[]): Map<string, number> {
+  const fees = new Map<string, number>();
+  for (const tx of trades) {
+    if (tx["order-id"] == null) continue;
+    const key = feeKey(tx["order-id"], tx.symbol ?? "");
+    let total = fees.get(key) ?? 0;
+    for (const field of FEE_FIELDS) {
+      const amount = parseFloat(tx[field] ?? "0") || 0;
+      if (tx[`${field}-effect`] === "Debit") total -= amount;
+      else if (tx[`${field}-effect`] === "Credit") total += amount;
+    }
+    fees.set(key, total);
+  }
+  return fees;
+}
+
+/** An order's fees for one symbol, across every record merged into it by mergePartialFills. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function orderFees(fees: Map<string, number> | undefined, order: any, symbol: string): number {
+  const ids: unknown[] = order.mergedIds ?? [order.id];
+  return ids.reduce<number>((sum, id) => sum + (fees?.get(feeKey(id, symbol)) ?? 0), 0);
 }
 
 // Dividends, interest, and cash transfers all arrive as "Money Movement"
@@ -247,8 +281,6 @@ export function parseTransaction(tx: any, accountNumber: string) {
 
   let category: "dividend" | "interest" | "transfer";
   if (subType === "Dividend") {
-    // Only TQQQ dividends — money market fund distributions etc. are excluded.
-    if (symbol !== "TQQQ") return null;
     category = "dividend";
   } else if (subType === "Credit Interest" || subType === "Debit Interest") {
     category = "interest";

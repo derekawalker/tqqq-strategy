@@ -4,6 +4,7 @@ import { Paper, Skeleton, Text, Center } from "@mantine/core";
 import { ResponsiveContainer, AreaChart, Area, Customized, YAxis, ReferenceLine, Tooltip } from "recharts";
 import { useRouter } from "next/navigation";
 import { useApp } from "@/lib/context/AppContext";
+import { createMask } from "@/lib/format";
 import { useLevels } from "@/lib/hooks/useLevels";
 import { useAccountColor } from "@/lib/hooks/useAccountColor";
 import { useChartCandles } from "@/lib/hooks/useChartCandles";
@@ -31,7 +32,8 @@ function CenterLabel({ viewBox, value, color, bg }: {
 }
 
 export function MiniChartCard({ bottomFlush = false, height = 140 }: { bottomFlush?: boolean; height?: number }) {
-  const { quote } = useApp();
+  const { quote, privacyMode } = useApp();
+  const mask = createMask(privacyMode);
   const router = useRouter();
   const levelsSummary = useLevels();
   const color = useAccountColor("dark");
@@ -123,11 +125,11 @@ export function MiniChartCard({ bottomFlush = false, height = 140 }: { bottomFlu
 
           {currentSellPrice && (
             <ReferenceLine y={currentSellPrice} stroke="var(--mantine-color-lime-6)" strokeDasharray="4 3" strokeWidth={1}
-              label={<CenterLabel value={`$${currentSellPrice.toFixed(2)}`} color="#fff" bg="rgba(130,180,50,0.85)" />} />
+              label={<CenterLabel value={mask(`$${currentSellPrice.toFixed(2)}`)} color="#fff" bg="rgba(130,180,50,0.85)" />} />
           )}
           {nextBuyPrice && (
             <ReferenceLine y={nextBuyPrice} stroke="var(--mantine-color-indigo-5)" strokeDasharray="4 3" strokeWidth={1}
-              label={<CenterLabel value={`$${nextBuyPrice.toFixed(2)}`} color="#fff" bg="rgba(80,80,200,0.85)" />} />
+              label={<CenterLabel value={mask(`$${nextBuyPrice.toFixed(2)}`)} color="#fff" bg="rgba(80,80,200,0.85)" />} />
           )}
           {currentPrice && (
             <ReferenceLine y={currentPrice} stroke="rgba(255,255,255,0.5)" strokeWidth={1}

@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import { Box } from "@mantine/core";
 import { useApp } from "@/lib/context/AppContext";
 import { useAccountColor } from "@/lib/hooks/useAccountColor";
-import { toDateKey } from "@/lib/format";
+import { createMask, toDateKey } from "@/lib/format";
 import { AccountValueCard } from "@/components/AccountValueCard";
 import { GainLossCard } from "@/components/GainLossCard";
 import { StatCard } from "@/components/StatCard";
@@ -14,7 +14,7 @@ import { CashStressCard } from "@/components/CashStressCard";
 import { ActionQueueCard } from "@/components/ActionQueueCard";
 
 export default function Home() {
-  const { filledOrders, optionPositions, tqqqShares } = useApp();
+  const { filledOrders, optionPositions, tqqqShares, privacyMode } = useApp();
   const color = useAccountColor("dark");
 
   const tradesToday = useMemo(() => {
@@ -31,7 +31,7 @@ export default function Home() {
       <div className="dash-stats">
         <StatCard color={color} label="Trades Today" value={tradesToday} href="/filled-orders" />
         <StatCard color={color} label="Open Options" value={optionPositions.length} href="/options" />
-        <StatCard color={color} label="TQQQ Shares" value={tqqqShares.toLocaleString()} href="/levels" />
+        <StatCard color={color} label="TQQQ Shares" value={createMask(privacyMode)(tqqqShares.toLocaleString())} href="/levels" />
       </div>
       <div className="dash-chart"><MiniChartCard /></div>
       <div className="dash-level"><CurrentLevelCard /></div>

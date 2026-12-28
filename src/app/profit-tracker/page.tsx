@@ -14,43 +14,32 @@ import { sellCosts } from "@/lib/lotProfit";
 import { getAccountSeries } from "@/lib/balanceHistory";
 import { monthValue, type MonthValue } from "@/lib/monthValue";
 import { useBalances } from "@/lib/hooks/useBalances";
-import { fmt, weekStart, createMask } from "@/lib/format";
+import { realizedOptionTrades as pairOptionTrades, openOptionProfit, type RealizedOptionTrade } from "@/lib/optionTrades";
+import type { Transaction } from "@/lib/accountData";
+import { fmt, fmtMoney, weekStart, createMask } from "@/lib/format";
 
 const fmtDate = (iso: string) =>
   new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 type Period = "day" | "week" | "month" | "year" | "all";
 
-const PERIODS: { value: Period; label: string; days: number | null }[] = [
-  { value: "day",   label: "Daily",    days: 7 },
-  { value: "week",  label: "Weekly",   days: 84 },
-  { value: "month", label: "Monthly",  days: 365 },
-  { value: "year",  label: "Yearly",   days: 365 },
-  { value: "all",   label: "All Time", days: null },
+const PERIODS: { value: Period; label: string }[] = [
+  { value: "day",   label: "Daily" },
+  { value: "week",  label: "Weekly" },
+  { value: "month", label: "Monthly" },
+  { value: "year",  label: "Yearly" },
+  { value: "all",   label: "All Time" },
 ];
-
-interface RealizedOptionTrade {
-  id: string;
-  symbol: string;
-  strike: number;
-  contracts: number;
-  openPrice: number;        // STO fill price per share
-  closePrice: number | null; // BTC fill price per share, null if expired
-  net: number;              // net profit (after fees)
-  fees: number;             // total fees for this trade (negative)
-  time: string;             // close time: BTC fill time or expiration time
-  how: "BTC" | "expired" | "STC";
-}
 
 interface ProfitRow {
   orderId: number;
   date: string;  // dateKey for grouping — uses buy date when available
   time: string;  // sell time for display
   shares: number;
-  buyPrice: number | null;
+  buyPrice: number;
   sellPrice: number;
-  fees: number;   // combined sell + buy fees (negative)
-  profit: number | null;
+  fees: number;   // sell fees (negative); buying shares costs next to nothing
+  profit: number;
 }
 
 
@@ -96,11 +85,6 @@ interface MonthSummary {
   intDivTxns: number;
 }
 
-function fmtMoney(n: number, showPlus = false) {
-  const prefix = n < 0 ? "-" : showPlus && n > 0 ? "+" : "";
-  return `${prefix}$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
-
 // Shared totals shape for day / week / month summary cards.
 interface PeriodSummary {
   equity: number;
@@ -110,6 +94,84 @@ interface PeriodSummary {
   interest: number;
   dividends: number;
   intDivTxns: number;
+}
+
+/** Every sale, closed option and payment in one period, newest first. */
+function ActivityTable({ sales, options, income, empty, color, privacyMode }: {
+  sales: ProfitRow[];
+  options: RealizedOptionTrade[];
+  income: Transaction[];
+  empty: string;
+  color: string;
+  privacyMode: boolean;
+}) {
+  const mask = createMask(privacyMode);
+  const when = (time: string) => <Table.Td><Text size="sm" c="dimmed">{fmtDate(time)}</Text></Table.Td>;
+  const fees = (n: number) => (
+    <Table.Td ta="right" className="hide-mobile"><Text size="sm" c="dimmed">{n !== 0 ? mask(fmtMoney(n)) : "—"}</Text></Table.Td>
+  );
+  const amount = (n: number, positive: string) => (
+    <Table.Td ta="right"><Text size="sm" fw={600} c={n < 0 ? "red" : positive}>{mask(fmtMoney(n, true))}</Text></Table.Td>
+  );
+  const items = [
+    ...sales.map((r) => ({
+      time: r.time,
+      el: (
+        <Table.Tr key={`eq-${r.orderId}`}>
+          {when(r.time)}
+          <Table.Td ta="right"><Text size="sm">{mask(fmt(r.shares, 0))}</Text></Table.Td>
+          <Table.Td ta="right" className="hide-mobile"><Text size="sm">{mask(`$${fmt(r.buyPrice)}`)}</Text></Table.Td>
+          <Table.Td ta="right" className="hide-mobile"><Text size="sm">{mask(`$${fmt(r.sellPrice)}`)}</Text></Table.Td>
+          {fees(r.fees)}
+          {amount(r.profit, color)}
+        </Table.Tr>
+      ),
+    })),
+    ...options.map((o) => ({
+      time: o.time,
+      el: (
+        <Table.Tr key={`opt-${o.id}`}>
+          {when(o.time)}
+          <Table.Td ta="right"><Text size="sm" c="orange">{mask(String(o.contracts))}</Text></Table.Td>
+          <Table.Td colSpan={2} className="hide-mobile">
+            <Text size="sm" c="dimmed">
+              {mask(`$${fmt(o.strike)} · $${fmt(o.openPrice)} → ${o.closePrice != null ? `$${fmt(o.closePrice)}` : o.how === "assigned" ? "Assigned" : o.how === "exercised" ? "Exercised" : "Expired"}`)}
+            </Text>
+          </Table.Td>
+          {fees(o.fees)}
+          {amount(o.net, "orange")}
+        </Table.Tr>
+      ),
+    })),
+    ...income.map((t) => ({
+      time: t.time,
+      el: (
+        <Table.Tr key={`txn-${t.activityId}`}>
+          {when(t.time)}
+          <Table.Td />
+          <Table.Td colSpan={3} className="hide-mobile"><Text size="sm" c="dimmed">{t.description}</Text></Table.Td>
+          {amount(t.amount, "lime")}
+        </Table.Tr>
+      ),
+    })),
+  ].sort((a, b) => Date.parse(b.time) - Date.parse(a.time));
+
+  if (items.length === 0) return <Center h={150}><Text c="dimmed" size="sm">{empty}</Text></Center>;
+  return (
+    <Table>
+      <Table.Thead>
+        <Table.Tr>
+          <Table.Th>Date / Time</Table.Th>
+          <Table.Th ta="right">Qty</Table.Th>
+          <Table.Th ta="right" className="hide-mobile">Buy Price</Table.Th>
+          <Table.Th ta="right" className="hide-mobile">Sell Price</Table.Th>
+          <Table.Th ta="right" className="hide-mobile">Fees</Table.Th>
+          <Table.Th ta="right">Profit</Table.Th>
+        </Table.Tr>
+      </Table.Thead>
+      <Table.Tbody>{items.map((i) => i.el)}</Table.Tbody>
+    </Table>
+  );
 }
 
 function PeriodCard({ summary, value, header, privacyMode, color, selected, onClick, minWidth = 130 }: {
@@ -224,124 +286,18 @@ function MonthValueSummary({ value, privacyMode, color }: { value: MonthValue; p
 }
 
 export default function ProfitPage() {
-  const { filledOrders, filledOptionOrders, expiredOptionOrders, transactions, snapshotLoading, privacyMode, activeAccount, tqqqShares, tqqqAvgPrice, quote, balanceHistory } = useApp();
+  const { filledOrders, filledOptionOrders, expiredOptionOrders, transactions, snapshotLoading, privacyMode, activeAccount, tqqqShares, tqqqAvgPrice, optionPositions, quote, balanceHistory } = useApp();
   const { balance } = useBalances();
   const accountColor = useAccountColor();
   const summaryBg = useCardBg(accountColor);
   const [now] = useState(() => Date.now());
 
-  // Pair each STO with its BTC(s)/expirations FIFO, and each BTO with its STC(s) FIFO.
-  const realizedOptionTrades = useMemo((): RealizedOptionTrade[] => {
-    const parseStrike = (symbol: string): number => {
-      const m = symbol.match(/^.{6}\d{6}[CP](\d{8})$/);
-      return m ? parseInt(m[1], 10) / 1000 : 0;
-    };
-
-    type StoCloseEvent =
-      | { kind: "BTC"; order: typeof filledOptionOrders[number]; contracts: number; time: string }
-      | { kind: "expired"; activityId: number; contracts: number; time: string };
-    type BtoCloseEvent = { kind: "STC"; order: typeof filledOptionOrders[number]; contracts: number; time: string };
-
-    const bySymbol = new Map<string, {
-      stos: typeof filledOptionOrders;
-      stoCloses: StoCloseEvent[];
-      btos: typeof filledOptionOrders;
-      btoCloses: BtoCloseEvent[];
-    }>();
-
-    const getEntry = (sym: string) => {
-      if (!bySymbol.has(sym)) bySymbol.set(sym, { stos: [], stoCloses: [], btos: [], btoCloses: [] });
-      return bySymbol.get(sym)!;
-    };
-
-    for (const o of filledOptionOrders) {
-      if (o.underlyingSymbol !== "TQQQ") continue; // QQQ/VIX options aren't ladder income
-      const entry = getEntry(o.symbol);
-      if (o.instruction === "SELL_TO_OPEN") {
-        entry.stos.push(o);
-      } else if (o.instruction === "BUY_TO_CLOSE") {
-        entry.stoCloses.push({ kind: "BTC", order: o, contracts: o.contracts, time: o.time });
-      } else if (o.instruction === "BUY_TO_OPEN") {
-        entry.btos.push(o);
-      } else if (o.instruction === "SELL_TO_CLOSE") {
-        entry.btoCloses.push({ kind: "STC", order: o, contracts: o.contracts, time: o.time });
-      }
-    }
-    for (const e of expiredOptionOrders) {
-      getEntry(e.symbol).stoCloses.push({ kind: "expired", activityId: e.activityId, contracts: e.contracts, time: e.time });
-    }
-
-    const trades: RealizedOptionTrade[] = [];
-
-    for (const [symbol, { stos, stoCloses, btos, btoCloses }] of bySymbol) {
-      // ── STO → BTC/expired (normal short premium trades) ───────────────────
-      const sortedStos = [...stos].sort((a, b) => new Date(a.time).getTime() - new Date(b.time).getTime());
-      const stoState = sortedStos.map((s) => ({ order: s, remaining: s.contracts }));
-      const sortedStoCloses = [...stoCloses].sort((a, b) => new Date(a.time).getTime() - new Date(b.time).getTime());
-
-      let stoIdx = 0;
-      for (const close of sortedStoCloses) {
-        let remaining = close.contracts;
-        const btcPer = close.kind === "BTC" ? close.order.total / close.order.contracts : 0;
-        const btcFeePer = close.kind === "BTC" ? close.order.fees / close.order.contracts : 0;
-        while (remaining > 0 && stoIdx < stoState.length) {
-          const entry = stoState[stoIdx];
-          const matched = Math.min(remaining, entry.remaining);
-          const stoPer = entry.order.total / entry.order.contracts;
-          const stoFeePer = entry.order.fees / entry.order.contracts;
-          const id = close.kind === "BTC"
-            ? `${close.order.orderId}-${entry.order.orderId}`
-            : `exp-${close.activityId}-${entry.order.orderId}`;
-          trades.push({
-            id, symbol, contracts: matched,
-            strike: parseStrike(symbol),
-            openPrice: entry.order.fillPrice,
-            closePrice: close.kind === "BTC" ? close.order.fillPrice : null,
-            net: (stoPer + stoFeePer + btcPer + btcFeePer) * matched,
-            fees: (stoFeePer + btcFeePer) * matched,
-            time: close.time,
-            how: close.kind === "BTC" ? "BTC" : "expired",
-          });
-          remaining -= matched;
-          entry.remaining -= matched;
-          if (entry.remaining === 0) stoIdx++;
-        }
-      }
-
-      // ── BTO → STC (accidental long trades, typically losses) ──────────────
-      const sortedBtos = [...btos].sort((a, b) => new Date(a.time).getTime() - new Date(b.time).getTime());
-      const btoState = sortedBtos.map((b) => ({ order: b, remaining: b.contracts }));
-      const sortedBtoCloses = [...btoCloses].sort((a, b) => new Date(a.time).getTime() - new Date(b.time).getTime());
-
-      let btoIdx = 0;
-      for (const close of sortedBtoCloses) {
-        let remaining = close.contracts;
-        const stcPer = close.order.total / close.order.contracts;
-        const stcFeePer = close.order.fees / close.order.contracts;
-        while (remaining > 0 && btoIdx < btoState.length) {
-          const entry = btoState[btoIdx];
-          const matched = Math.min(remaining, entry.remaining);
-          const btoPer = entry.order.total / entry.order.contracts;
-          const btoFeePer = entry.order.fees / entry.order.contracts;
-          trades.push({
-            id: `${close.order.orderId}-${entry.order.orderId}`,
-            symbol, contracts: matched,
-            strike: parseStrike(symbol),
-            openPrice: entry.order.fillPrice,
-            closePrice: close.order.fillPrice,
-            net: (btoPer + btoFeePer + stcPer + stcFeePer) * matched,
-            fees: (btoFeePer + stcFeePer) * matched,
-            time: close.time,
-            how: "STC",
-          });
-          remaining -= matched;
-          entry.remaining -= matched;
-          if (entry.remaining === 0) btoIdx++;
-        }
-      }
-    }
-    return trades;
-  }, [filledOptionOrders, expiredOptionOrders]);
+  const realizedOptionTrades = useMemo(
+    () => pairOptionTrades(filledOptionOrders, expiredOptionOrders),
+    [filledOptionOrders, expiredOptionOrders],
+  );
+  // Deposits and withdrawals are in `transactions` too, and aren't profit
+  const incomeTxns = useMemo(() => transactions.filter((t) => t.category !== "transfer"), [transactions]);
   const [period, setPeriod] = useState<string>(() => {
     if (typeof window === "undefined") return "month";
     return localStorage.getItem("tqqq-profit-period") ?? "month";
@@ -381,13 +337,6 @@ export default function ProfitPage() {
       .sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime());
   }, [filledOrders, activeAccount]);
 
-  const filteredRows = useMemo(() => {
-    const p = PERIODS.find((p) => p.value === period);
-    if (!p?.days) return rows;
-    const cutoff = now - p.days * 24 * 60 * 60 * 1000;
-    return rows.filter((r) => new Date(r.date).getTime() >= cutoff);
-  }, [rows, period, now]);
-
   const last7Days = useMemo<DaySummary[]>(() => {
     const days: DaySummary[] = [];
     const now = new Date();
@@ -399,10 +348,10 @@ export default function ProfitPage() {
       const dayOfWeek = d.toLocaleDateString("en-US", { weekday: "short" });
 
       const dayRows = rows.filter((r) => r.date === dateKey);
-      const equity = dayRows.reduce((s, r) => s + (r.profit ?? 0), 0);
+      const equity = dayRows.reduce((s, r) => s + r.profit, 0);
       const dayOptions = realizedOptionTrades.filter((o) => new Date(o.time).toLocaleDateString("en-CA") === dateKey);
       const options = dayOptions.reduce((s, o) => s + o.net, 0);
-      const dayTxns = transactions.filter((t) => new Date(t.time).toLocaleDateString("en-CA") === dateKey);
+      const dayTxns = incomeTxns.filter((t) => new Date(t.time).toLocaleDateString("en-CA") === dateKey);
       const interest = dayTxns.filter((t) => t.category === "interest").reduce((s, t) => s + t.amount, 0);
       const dividends = dayTxns.filter((t) => t.category === "dividend").reduce((s, t) => s + t.amount, 0);
 
@@ -414,7 +363,7 @@ export default function ProfitPage() {
       });
     }
     return days;
-  }, [rows, realizedOptionTrades, transactions]);
+  }, [rows, realizedOptionTrades, incomeTxns]);
 
   const last12Weeks = useMemo<WeekSummary[]>(() => {
     const weeks: WeekSummary[] = [];
@@ -431,10 +380,10 @@ export default function ProfitPage() {
       const label = `${sunday.toLocaleDateString("en-US", { month: "short", day: "numeric" })}–${saturday.toLocaleDateString("en-US", { day: "numeric" })}`;
 
       const weekRows = rows.filter((r) => weekStart(r.date) === wKey);
-      const equity = weekRows.reduce((s, r) => s + (r.profit ?? 0), 0);
+      const equity = weekRows.reduce((s, r) => s + r.profit, 0);
       const weekOptions = realizedOptionTrades.filter((o) => weekStart(new Date(o.time).toLocaleDateString("en-CA")) === wKey);
       const options = weekOptions.reduce((s, o) => s + o.net, 0);
-      const weekTxns = transactions.filter((t) => weekStart(new Date(t.time).toLocaleDateString("en-CA")) === wKey);
+      const weekTxns = incomeTxns.filter((t) => weekStart(new Date(t.time).toLocaleDateString("en-CA")) === wKey);
       const interest = weekTxns.filter((t) => t.category === "interest").reduce((s, t) => s + t.amount, 0);
       const dividends = weekTxns.filter((t) => t.category === "dividend").reduce((s, t) => s + t.amount, 0);
 
@@ -446,7 +395,7 @@ export default function ProfitPage() {
       });
     }
     return weeks;
-  }, [rows, realizedOptionTrades, transactions]);
+  }, [rows, realizedOptionTrades, incomeTxns]);
 
   const last12Months = useMemo<MonthSummary[]>(() => {
     const months: MonthSummary[] = [];
@@ -456,10 +405,10 @@ export default function ProfitPage() {
       const mKey = d.toLocaleDateString("en-CA").slice(0, 7);
       const label = d.toLocaleDateString("en-US", { month: "short", year: "numeric" });
       const monthRows = rows.filter((r) => monthKey(r.date) === mKey);
-      const equity = monthRows.reduce((s, r) => s + (r.profit ?? 0), 0);
+      const equity = monthRows.reduce((s, r) => s + r.profit, 0);
       const monthOptions = realizedOptionTrades.filter((o) => monthKey(new Date(o.time).toLocaleDateString("en-CA")) === mKey);
       const options = monthOptions.reduce((s, o) => s + o.net, 0);
-      const monthTxns = transactions.filter((t) => monthKey(new Date(t.time).toLocaleDateString("en-CA")) === mKey);
+      const monthTxns = incomeTxns.filter((t) => monthKey(new Date(t.time).toLocaleDateString("en-CA")) === mKey);
       const interest = monthTxns.filter((t) => t.category === "interest").reduce((s, t) => s + t.amount, 0);
       const dividends = monthTxns.filter((t) => t.category === "dividend").reduce((s, t) => s + t.amount, 0);
       months.push({
@@ -470,7 +419,7 @@ export default function ProfitPage() {
       });
     }
     return months;
-  }, [rows, realizedOptionTrades, transactions]);
+  }, [rows, realizedOptionTrades, incomeTxns]);
 
   // What each month did to the account's value, from the daily balance snapshots
   const monthValues = useMemo(() => {
@@ -484,7 +433,7 @@ export default function ProfitPage() {
 
     const txns = transactions.map((t) => ({ date: dateKey(t.time), amount: t.amount, transfer: t.category === "transfer" }));
     const income = [
-      ...rows.map((r) => ({ date: r.date, amount: r.profit ?? 0 })),
+      ...rows.map((r) => ({ date: r.date, amount: r.profit })),
       ...realizedOptionTrades.map((o) => ({ date: dateKey(o.time), amount: o.net })),
       ...txns.filter((t) => !t.transfer),
     ];
@@ -494,25 +443,25 @@ export default function ProfitPage() {
   }, [activeAccount, balance, balanceHistory, last12Months, now, realizedOptionTrades, rows, transactions]);
 
   const allTimeData = useMemo(() => {
-    const equityTotal = rows.reduce((s, r) => s + (r.profit ?? 0), 0);
+    const equityTotal = rows.reduce((s, r) => s + r.profit, 0);
     const optionsTotal = realizedOptionTrades.reduce((s, o) => s + o.net, 0);
-    const interestTotal = transactions.filter((t) => t.category === "interest").reduce((s, t) => s + t.amount, 0);
-    const dividendsTotal = transactions.filter((t) => t.category === "dividend").reduce((s, t) => s + t.amount, 0);
+    const interestTotal = incomeTxns.filter((t) => t.category === "interest").reduce((s, t) => s + t.amount, 0);
+    const dividendsTotal = incomeTxns.filter((t) => t.category === "dividend").reduce((s, t) => s + t.amount, 0);
     const total = equityTotal + optionsTotal + interestTotal + dividendsTotal;
 
     const yearSet = [...new Set([
       ...rows.map((r) => r.date.slice(0, 4)),
       ...realizedOptionTrades.map((o) => new Date(o.time).toLocaleDateString("en-CA").slice(0, 4)),
-      ...transactions.map((t) => new Date(t.time).toLocaleDateString("en-CA").slice(0, 4)),
+      ...incomeTxns.map((t) => new Date(t.time).toLocaleDateString("en-CA").slice(0, 4)),
     ])].sort((a, b) => b.localeCompare(a));
 
     const years = yearSet.map((year) => {
       const yearRows = rows.filter((r) => r.date.startsWith(year));
       const yearOptions = realizedOptionTrades.filter((o) => new Date(o.time).toLocaleDateString("en-CA").startsWith(year));
-      const yearTxns = transactions.filter((t) => new Date(t.time).toLocaleDateString("en-CA").startsWith(year));
+      const yearTxns = incomeTxns.filter((t) => new Date(t.time).toLocaleDateString("en-CA").startsWith(year));
       return {
         year,
-        equity: yearRows.reduce((s, r) => s + (r.profit ?? 0), 0),
+        equity: yearRows.reduce((s, r) => s + r.profit, 0),
         equityTrades: yearRows.length,
         options: yearOptions.reduce((s, o) => s + o.net, 0),
         optionsTrades: yearOptions.length,
@@ -521,19 +470,17 @@ export default function ProfitPage() {
       };
     });
     return { total, trades: rows.length, equityTotal, optionsTotal, intDivTotal: interestTotal + dividendsTotal, years };
-  }, [rows, realizedOptionTrades, transactions]);
+  }, [rows, realizedOptionTrades, incomeTxns]);
 
   const yearlyData = useMemo(() => {
     const currentYear = new Date().getFullYear();
     const yearStr = String(currentYear);
     const yearRows = rows.filter((r) => r.date.startsWith(yearStr));
     const yearOptions = realizedOptionTrades.filter((o) => new Date(o.time).toLocaleDateString("en-CA").startsWith(yearStr));
-    const yearTxns = transactions.filter((t) => new Date(t.time).toLocaleDateString("en-CA").startsWith(yearStr));
-    const equityTotal = yearRows.reduce((s, r) => s + (r.profit ?? 0), 0);
+    const yearTxns = incomeTxns.filter((t) => new Date(t.time).toLocaleDateString("en-CA").startsWith(yearStr));
+    const equityTotal = yearRows.reduce((s, r) => s + r.profit, 0);
     const optionsTotal = yearOptions.reduce((s, o) => s + o.net, 0);
-    // Deposits and withdrawals are in here too, and aren't profit
-    const intDivRows = yearTxns.filter((t) => t.category !== "transfer");
-    const intDivTotal = intDivRows.reduce((s, t) => s + t.amount, 0);
+    const intDivTotal = yearTxns.reduce((s, t) => s + t.amount, 0);
     const yearTotal = equityTotal + optionsTotal + intDivTotal;
 
     const months: { monthKey: string; label: string; equity: number; equityTrades: number; options: number; interest: number; dividends: number }[] = [];
@@ -546,21 +493,21 @@ export default function ProfitPage() {
       months.push({
         monthKey: mKey,
         label: d.toLocaleDateString("en-US", { month: "long" }),
-        equity: mRows.reduce((s, r) => s + (r.profit ?? 0), 0),
+        equity: mRows.reduce((s, r) => s + r.profit, 0),
         equityTrades: mRows.length,
         options: mOptions.reduce((s, o) => s + o.net, 0),
         interest: mTxns.filter((t) => t.category === "interest").reduce((s, t) => s + t.amount, 0),
         dividends: mTxns.filter((t) => t.category === "dividend").reduce((s, t) => s + t.amount, 0),
       });
     }
-    const intDivTxns = intDivRows.length;
+    const intDivTxns = yearTxns.length;
     return {
       year: currentYear, total: yearTotal, months,
       equityTotal, equityTrades: yearRows.length,
       optionsTotal, optionsTrades: yearOptions.length,
       intDivTotal, intDivTxns,
     };
-  }, [rows, realizedOptionTrades, transactions]);
+  }, [rows, realizedOptionTrades, incomeTxns]);
 
   if (snapshotLoading) {
     return (
@@ -604,10 +551,14 @@ export default function ProfitPage() {
     );
   }
 
+  const excludedSells = filledOrders.filter((o) => o.side === "SELL").length - rows.length;
   const tqqqTotalCost = tqqqShares * tqqqAvgPrice;
   const tqqqCurrentVal = tqqqShares * quote.price;
-  const tqqqUnrealized = tqqqShares > 0 && quote.price > 0 ? tqqqCurrentVal - tqqqTotalCost : null;
-  const grandTotal = tqqqUnrealized != null ? tqqqUnrealized + allTimeData.total : null;
+  const tqqqUnrealized = tqqqShares === 0 ? 0 : quote.price > 0 ? tqqqCurrentVal - tqqqTotalCost : null;
+  const openOptions = optionPositions
+    .filter((p) => p.underlyingSymbol === "TQQQ")
+    .reduce((sum, p) => sum + openOptionProfit(p), 0);
+  const grandTotal = tqqqUnrealized != null ? tqqqUnrealized + openOptions + allTimeData.total : null;
 
   return (
     <Stack gap="md">
@@ -673,155 +624,33 @@ export default function ProfitPage() {
 
       {period === "day" && (() => {
         const effectiveDay = (selectedDay && last7Days.some((d) => d.dateKey === selectedDay)) ? selectedDay : last7Days[0]?.dateKey ?? null;
-        const dayMeta = last7Days.find((d) => d.dateKey === effectiveDay);
-        const dayRows = filteredRows.filter((r) => r.date === effectiveDay);
-        const dayOptRows = realizedOptionTrades.filter((o) => new Date(o.time).toLocaleDateString("en-CA") === effectiveDay);
-        const dayTxnRows = transactions.filter((t) => new Date(t.time).toLocaleDateString("en-CA") === effectiveDay);
-        const hasActivity = dayRows.length > 0 || (dayMeta && (dayMeta.options !== 0 || dayMeta.interest !== 0 || dayMeta.dividends !== 0));
-        if (!effectiveDay || !hasActivity) return (
-          <Center h={150}><Text c="dimmed" size="sm">No activity on this day.</Text></Center>
-        );
-        const allTableRows: { time: string; el: React.ReactNode }[] = [
-          ...dayRows.map((row) => ({
-            time: row.time,
-            el: (
-              <Table.Tr key={`eq-${row.orderId}`}>
-                <Table.Td><Text size="sm" c="dimmed">{fmtDate(row.time)}</Text></Table.Td>
-                <Table.Td ta="right"><Text size="sm">{fmt(row.shares, 0)}</Text></Table.Td>
-                <Table.Td ta="right" className="hide-mobile"><Text size="sm">{row.buyPrice != null ? mask(`$${fmt(row.buyPrice)}`) : "—"}</Text></Table.Td>
-                <Table.Td ta="right" className="hide-mobile"><Text size="sm">{mask(`$${fmt(row.sellPrice)}`)}</Text></Table.Td>
-                <Table.Td ta="right" className="hide-mobile">
-                  {row.fees !== 0 ? <Text size="sm" c="dimmed">{mask(fmtMoney(row.fees))}</Text> : <Text size="sm" c="dimmed">—</Text>}
-                </Table.Td>
-                <Table.Td ta="right">
-                  <Text size="sm" fw={600} c={row.profit != null ? (row.profit >= 0 ? accountColor : "red") : "dimmed"}>
-                    {row.profit != null ? mask(`${row.profit >= 0 ? "+" : ""}$${fmt(row.profit)}`) : "—"}
-                  </Text>
-                </Table.Td>
-              </Table.Tr>
-            ),
-          })),
-          ...dayOptRows.map((o) => ({
-            time: o.time,
-            el: (
-              <Table.Tr key={`opt-${o.id}`}>
-                <Table.Td><Text size="sm" c="dimmed">{fmtDate(o.time)}</Text></Table.Td>
-                <Table.Td ta="right"><Text size="sm" c="orange">{o.contracts}</Text></Table.Td>
-                <Table.Td colSpan={2} className="hide-mobile"><Text size="sm" c="dimmed">${fmt(o.strike)} · ${fmt(o.openPrice)} → {o.closePrice != null ? `$${fmt(o.closePrice)}` : "Expired"}</Text></Table.Td>
-                <Table.Td ta="right" className="hide-mobile">
-                  {o.fees !== 0 ? <Text size="sm" c="dimmed">{mask(fmtMoney(o.fees))}</Text> : <Text size="sm" c="dimmed">—</Text>}
-                </Table.Td>
-                <Table.Td ta="right">
-                  <Text size="sm" fw={600} c={o.net < 0 ? "red" : "orange"}>{mask(fmtMoney(o.net, true))}</Text>
-                </Table.Td>
-              </Table.Tr>
-            ),
-          })),
-          ...dayTxnRows.map((t) => ({
-            time: t.time,
-            el: (
-              <Table.Tr key={`txn-${t.activityId}`}>
-                <Table.Td><Text size="sm" c="dimmed">{fmtDate(t.time)}</Text></Table.Td>
-                <Table.Td />
-                <Table.Td colSpan={3} className="hide-mobile"><Text size="sm" c="dimmed">{t.description}</Text></Table.Td>
-                <Table.Td ta="right">
-                  <Text size="sm" fw={600} c="lime">{mask(fmtMoney(t.amount, true))}</Text>
-                </Table.Td>
-              </Table.Tr>
-            ),
-          })),
-        ].sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime());
+        const inPeriod = (dateKey: string) => dateKey === effectiveDay;
+        const localDate = (time: string) => new Date(time).toLocaleDateString("en-CA");
         return (
-          <Table>
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>Time</Table.Th>
-                <Table.Th ta="right">Qty</Table.Th>
-                <Table.Th ta="right" className="hide-mobile">Buy Price</Table.Th>
-                <Table.Th ta="right" className="hide-mobile">Sell Price</Table.Th>
-                <Table.Th ta="right" className="hide-mobile">Fees</Table.Th>
-                <Table.Th ta="right">Profit</Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>{allTableRows.map((r) => r.el)}</Table.Tbody>
-          </Table>
+          <ActivityTable
+            sales={rows.filter((r) => inPeriod(r.date))}
+            options={realizedOptionTrades.filter((o) => inPeriod(localDate(o.time)))}
+            income={incomeTxns.filter((t) => inPeriod(localDate(t.time)))}
+            empty="No activity on this day."
+            color={accountColor}
+            privacyMode={privacyMode}
+          />
         );
       })()}
 
       {period === "week" && (() => {
         const effectiveWeek = (selectedWeek && last12Weeks.some((w) => w.weekKey === selectedWeek)) ? selectedWeek : last12Weeks[0]?.weekKey ?? null;
-        const weekMeta = last12Weeks.find((w) => w.weekKey === effectiveWeek);
-        const weekRows = filteredRows.filter((r) => weekStart(r.date) === effectiveWeek);
-        const weekOptRows = realizedOptionTrades.filter((o) => weekStart(new Date(o.time).toLocaleDateString("en-CA")) === effectiveWeek);
-        const weekTxnRows = transactions.filter((t) => weekStart(new Date(t.time).toLocaleDateString("en-CA")) === effectiveWeek);
-        const hasActivity = weekRows.length > 0 || (weekMeta && (weekMeta.options !== 0 || weekMeta.interest !== 0 || weekMeta.dividends !== 0));
-        if (!effectiveWeek || !hasActivity) return (
-          <Center h={150}><Text c="dimmed" size="sm">No activity this week.</Text></Center>
-        );
-        const allTableRows: { time: string; el: React.ReactNode }[] = [
-          ...weekRows.map((row) => ({
-            time: row.time,
-            el: (
-              <Table.Tr key={`eq-${row.orderId}`}>
-                <Table.Td><Text size="sm" c="dimmed">{fmtDate(row.time)}</Text></Table.Td>
-                <Table.Td ta="right"><Text size="sm">{fmt(row.shares, 0)}</Text></Table.Td>
-                <Table.Td ta="right" className="hide-mobile"><Text size="sm">{row.buyPrice != null ? mask(`$${fmt(row.buyPrice)}`) : "—"}</Text></Table.Td>
-                <Table.Td ta="right" className="hide-mobile"><Text size="sm">{mask(`$${fmt(row.sellPrice)}`)}</Text></Table.Td>
-                <Table.Td ta="right" className="hide-mobile">
-                  {row.fees !== 0 ? <Text size="sm" c="dimmed">{mask(fmtMoney(row.fees))}</Text> : <Text size="sm" c="dimmed">—</Text>}
-                </Table.Td>
-                <Table.Td ta="right">
-                  <Text size="sm" fw={600} c={row.profit != null ? (row.profit >= 0 ? accountColor : "red") : "dimmed"}>
-                    {row.profit != null ? mask(`${row.profit >= 0 ? "+" : ""}$${fmt(row.profit)}`) : "—"}
-                  </Text>
-                </Table.Td>
-              </Table.Tr>
-            ),
-          })),
-          ...weekOptRows.map((o) => ({
-            time: o.time,
-            el: (
-              <Table.Tr key={`opt-${o.id}`}>
-                <Table.Td><Text size="sm" c="dimmed">{fmtDate(o.time)}</Text></Table.Td>
-                <Table.Td ta="right"><Text size="sm" c="orange">{o.contracts}</Text></Table.Td>
-                <Table.Td colSpan={2} className="hide-mobile"><Text size="sm" c="dimmed">${fmt(o.strike)} · ${fmt(o.openPrice)} → {o.closePrice != null ? `$${fmt(o.closePrice)}` : "Expired"}</Text></Table.Td>
-                <Table.Td ta="right" className="hide-mobile">
-                  {o.fees !== 0 ? <Text size="sm" c="dimmed">{mask(fmtMoney(o.fees))}</Text> : <Text size="sm" c="dimmed">—</Text>}
-                </Table.Td>
-                <Table.Td ta="right">
-                  <Text size="sm" fw={600} c={o.net < 0 ? "red" : "orange"}>{mask(fmtMoney(o.net, true))}</Text>
-                </Table.Td>
-              </Table.Tr>
-            ),
-          })),
-          ...weekTxnRows.map((t) => ({
-            time: t.time,
-            el: (
-              <Table.Tr key={`txn-${t.activityId}`}>
-                <Table.Td><Text size="sm" c="dimmed">{fmtDate(t.time)}</Text></Table.Td>
-                <Table.Td />
-                <Table.Td colSpan={3} className="hide-mobile"><Text size="sm" c="dimmed">{t.description}</Text></Table.Td>
-                <Table.Td ta="right">
-                  <Text size="sm" fw={600} c="lime">{mask(fmtMoney(t.amount, true))}</Text>
-                </Table.Td>
-              </Table.Tr>
-            ),
-          })),
-        ].sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime());
+        const inPeriod = (dateKey: string) => weekStart(dateKey) === effectiveWeek;
+        const localDate = (time: string) => new Date(time).toLocaleDateString("en-CA");
         return (
-          <Table>
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>Date / Time</Table.Th>
-                <Table.Th ta="right">Qty</Table.Th>
-                <Table.Th ta="right" className="hide-mobile">Buy Price</Table.Th>
-                <Table.Th ta="right" className="hide-mobile">Sell Price</Table.Th>
-                <Table.Th ta="right" className="hide-mobile">Fees</Table.Th>
-                <Table.Th ta="right">Profit</Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>{allTableRows.map((r) => r.el)}</Table.Tbody>
-          </Table>
+          <ActivityTable
+            sales={rows.filter((r) => inPeriod(r.date))}
+            options={realizedOptionTrades.filter((o) => inPeriod(localDate(o.time)))}
+            income={incomeTxns.filter((t) => inPeriod(localDate(t.time)))}
+            empty="No activity this week."
+            color={accountColor}
+            privacyMode={privacyMode}
+          />
         );
       })()}
 
@@ -855,78 +684,17 @@ export default function ProfitPage() {
 
       {period === "month" && (() => {
         const effectiveMonth = (selectedMonth && last12Months.some((m) => m.monthKey === selectedMonth)) ? selectedMonth : last12Months[0]?.monthKey ?? null;
-        const monthMeta = last12Months.find((m) => m.monthKey === effectiveMonth);
-        const monthRows = filteredRows.filter((r) => monthKey(r.date) === effectiveMonth);
-        const mOptRows = realizedOptionTrades.filter((o) => monthKey(new Date(o.time).toLocaleDateString("en-CA")) === effectiveMonth);
-        const mTxnRows = transactions.filter((t) => monthKey(new Date(t.time).toLocaleDateString("en-CA")) === effectiveMonth);
-        const hasActivity = monthRows.length > 0 || (monthMeta && (monthMeta.options !== 0 || monthMeta.interest !== 0 || monthMeta.dividends !== 0));
-        if (!effectiveMonth || !hasActivity) return (
-          <Center h={150}><Text c="dimmed" size="sm">No activity this month.</Text></Center>
-        );
-        const allTableRows: { time: string; el: React.ReactNode }[] = [
-          ...monthRows.map((row) => ({
-            time: row.time,
-            el: (
-              <Table.Tr key={`eq-${row.orderId}`}>
-                <Table.Td><Text size="sm" c="dimmed">{fmtDate(row.time)}</Text></Table.Td>
-                <Table.Td ta="right"><Text size="sm">{fmt(row.shares, 0)}</Text></Table.Td>
-                <Table.Td ta="right" className="hide-mobile"><Text size="sm">{row.buyPrice != null ? mask(`$${fmt(row.buyPrice)}`) : "—"}</Text></Table.Td>
-                <Table.Td ta="right" className="hide-mobile"><Text size="sm">{mask(`$${fmt(row.sellPrice)}`)}</Text></Table.Td>
-                <Table.Td ta="right" className="hide-mobile">
-                  {row.fees !== 0 ? <Text size="sm" c="dimmed">{mask(fmtMoney(row.fees))}</Text> : <Text size="sm" c="dimmed">—</Text>}
-                </Table.Td>
-                <Table.Td ta="right">
-                  <Text size="sm" fw={600} c={row.profit != null ? (row.profit >= 0 ? accountColor : "red") : "dimmed"}>
-                    {row.profit != null ? mask(`${row.profit >= 0 ? "+" : ""}$${fmt(row.profit)}`) : "—"}
-                  </Text>
-                </Table.Td>
-              </Table.Tr>
-            ),
-          })),
-          ...mOptRows.map((o) => ({
-            time: o.time,
-            el: (
-              <Table.Tr key={`opt-${o.id}`}>
-                <Table.Td><Text size="sm" c="dimmed">{fmtDate(o.time)}</Text></Table.Td>
-                <Table.Td ta="right"><Text size="sm" c="orange">{o.contracts}</Text></Table.Td>
-                <Table.Td colSpan={2} className="hide-mobile"><Text size="sm" c="dimmed">${fmt(o.strike)} · ${fmt(o.openPrice)} → {o.closePrice != null ? `$${fmt(o.closePrice)}` : "Expired"}</Text></Table.Td>
-                <Table.Td ta="right" className="hide-mobile">
-                  {o.fees !== 0 ? <Text size="sm" c="dimmed">{mask(fmtMoney(o.fees))}</Text> : <Text size="sm" c="dimmed">—</Text>}
-                </Table.Td>
-                <Table.Td ta="right">
-                  <Text size="sm" fw={600} c={o.net < 0 ? "red" : "orange"}>{mask(fmtMoney(o.net, true))}</Text>
-                </Table.Td>
-              </Table.Tr>
-            ),
-          })),
-          ...mTxnRows.map((t) => ({
-            time: t.time,
-            el: (
-              <Table.Tr key={`txn-${t.activityId}`}>
-                <Table.Td><Text size="sm" c="dimmed">{fmtDate(t.time)}</Text></Table.Td>
-                <Table.Td />
-                <Table.Td colSpan={3} className="hide-mobile"><Text size="sm" c="dimmed">{t.description}</Text></Table.Td>
-                <Table.Td ta="right">
-                  <Text size="sm" fw={600} c="lime">{mask(fmtMoney(t.amount, true))}</Text>
-                </Table.Td>
-              </Table.Tr>
-            ),
-          })),
-        ].sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime());
+        const inPeriod = (dateKey: string) => monthKey(dateKey) === effectiveMonth;
+        const localDate = (time: string) => new Date(time).toLocaleDateString("en-CA");
         return (
-          <Table>
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>Date / Time</Table.Th>
-                <Table.Th ta="right">Qty</Table.Th>
-                <Table.Th ta="right" className="hide-mobile">Buy Price</Table.Th>
-                <Table.Th ta="right" className="hide-mobile">Sell Price</Table.Th>
-                <Table.Th ta="right" className="hide-mobile">Fees</Table.Th>
-                <Table.Th ta="right">Profit</Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>{allTableRows.map((r) => r.el)}</Table.Tbody>
-          </Table>
+          <ActivityTable
+            sales={rows.filter((r) => inPeriod(r.date))}
+            options={realizedOptionTrades.filter((o) => inPeriod(localDate(o.time)))}
+            income={incomeTxns.filter((t) => inPeriod(localDate(t.time)))}
+            empty="No activity this month."
+            color={accountColor}
+            privacyMode={privacyMode}
+          />
         );
       })()}
 
@@ -1102,14 +870,14 @@ export default function ProfitPage() {
                 <Text c="dimmed" tt="uppercase" fw={600} ta="center" style={CARD_LABEL_STYLE} mb={6}>Long Position</Text>
 
                 <Group justify="space-between" gap={4} wrap="nowrap">
-                  <Text size="xs" c="dimmed">Cost: {tqqqShares > 0 ? `${tqqqShares.toLocaleString()} × ${fmt(tqqqAvgPrice)}` : "No shares held"}</Text>
+                  <Text size="xs" c="dimmed">Cost: {tqqqShares > 0 ? mask(`${tqqqShares.toLocaleString()} × ${fmt(tqqqAvgPrice)}`) : "No shares held"}</Text>
                   <Text size="xs" fw={500} c="white" ta="right">
                     {tqqqShares > 0 && tqqqAvgPrice > 0 ? mask(`$${fmt(tqqqTotalCost, 0)}`) : "—"}
                   </Text>
                 </Group>
 
                 <Group justify="space-between" gap={4} wrap="nowrap">
-                  <Text size="xs" c="dimmed">Value: {tqqqShares > 0 && quote.price > 0 ? `${tqqqShares.toLocaleString()} × ${fmt(quote.price)}` : "—"}</Text>
+                  <Text size="xs" c="dimmed">Value: {tqqqShares > 0 && quote.price > 0 ? mask(`${tqqqShares.toLocaleString()} × ${fmt(quote.price)}`) : "—"}</Text>
                   <Text size="xs" fw={500} c="white" ta="right">
                     {tqqqShares > 0 && quote.price > 0 ? mask(`$${fmt(tqqqCurrentVal, 0)}`) : "—"}
                   </Text>
@@ -1161,9 +929,15 @@ export default function ProfitPage() {
               <Stack gap={4} h="100%">
                 <Text c="dimmed" tt="uppercase" fw={600} ta="center" style={CARD_LABEL_STYLE} mb={6}>Grand Total</Text>
                 <Group justify="space-between" gap={4} wrap="nowrap">
-                  <Text size="xs" c="dimmed">Unrealized</Text>
+                  <Text size="xs" c="dimmed">Shares held</Text>
                   <Text size="xs" fw={500} c={tqqqUnrealized != null && tqqqUnrealized < 0 ? "red" : "white"} ta="right">
                     {tqqqUnrealized != null ? mask(fmtMoney(tqqqUnrealized, true)) : "—"}
+                  </Text>
+                </Group>
+                <Group justify="space-between" gap={4} wrap="nowrap">
+                  <Text size="xs" c="dimmed">Open options</Text>
+                  <Text size="xs" fw={500} c={openOptions < 0 ? "red" : "white"} ta="right">
+                    {mask(fmtMoney(openOptions, true))}
                   </Text>
                 </Group>
                 <Group justify="space-between" gap={4} wrap="nowrap">
@@ -1240,6 +1014,11 @@ export default function ProfitPage() {
         </Stack>
       )}
 
+      {excludedSells > 0 && (
+        <Text size="xs" c="dimmed">
+          {excludedSells} sale{excludedSells !== 1 ? "s are" : " is"} left out of these totals because what the shares cost isn&apos;t known.
+        </Text>
+      )}
     </Stack>
   );
 }

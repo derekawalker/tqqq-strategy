@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { computeCashStress, worstShortfall } from "./cashStress";
+import { cashRunsOutAt, computeCashStress, worstShortfall } from "./cashStress";
 import type { Level } from "./levels";
 
 function level(n: number, buyPrice: number, shares: number): Level {
@@ -110,5 +110,17 @@ describe("worstShortfall", () => {
 
   it("returns null for an empty sweep", () => {
     expect(worstShortfall([])).toBeNull();
+  });
+});
+
+describe("cashRunsOutAt", () => {
+  const base = { levels: [level(0, 100, 10), level(1, 90, 10), level(2, 80, 10)], ownedLevelIndices: new Set([0]), currentPrice: 95 };
+  it("finds the price where levels and puts together pass the cash on hand", () => {
+    expect(cashRunsOutAt({ ...base, shortPuts: [], cashAvailable: 1700 })).toBeNull(); // 900 + 800
+    expect(cashRunsOutAt({ ...base, shortPuts: [], cashAvailable: 1000 })).toBe(80);
+    expect(cashRunsOutAt({ ...base, shortPuts: [{ strike: 85, shortQty: 1 }], cashAvailable: 5000 })).toBe(85);
+  });
+  it("is the current price when demand above it already exceeds cash", () => {
+    expect(cashRunsOutAt({ ...base, shortPuts: [{ strike: 120, shortQty: 1 }], cashAvailable: 100 })).toBe(95);
   });
 });

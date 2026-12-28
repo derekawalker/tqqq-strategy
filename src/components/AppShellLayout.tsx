@@ -130,11 +130,12 @@ function AppShellInner({ children }: { children: ReactNode }) {
       // Set price immediately when quote resolves — don't wait for trend.
       // Keep the previous trend in place (refetched below) so silent polls don't flicker it to 0.
       const quoteData = await quotePromise;
-      if (!cancelled && quoteData?.price != null) {
+      if (!cancelled && quoteData?.price > 0) {
         setQuote((q) => ({ ...q, price: quoteData.price, changePercent: quoteData.changePercent, marketState: quoteData.marketState, loading: false }));
         setLastRefreshed(new Date());
       } else if (!cancelled)
-        setQuote((q) => ({ ...q, loading: false }));
+        // Without any price yet it's still loading: a price of 0 would read as a total loss
+        setQuote((q) => ({ ...q, loading: q.price <= 0 }));
 
       // Update trend when it arrives (already in-flight)
       const trendData = await trendPromise;
@@ -145,16 +146,17 @@ function AppShellInner({ children }: { children: ReactNode }) {
     return () => { cancelled = true; };
   }, [refreshTick, quoteTick, setQuote, setLastRefreshed]);
 
-  // Auto-refresh the quote during regular market hours so a left-open tab / PWA stays live.
+  const hasPrice = quote.price > 0;
+  // Auto-refresh the quote during regular market hours (or at any hour, until a first price loads) so a left-open tab / PWA stays live.
   // Silent so the header price updates in place; pauses when the tab isn't visible to avoid
-  // background polling, and stops entirely outside REGULAR hours.
+  // background polling, and otherwise stops outside REGULAR hours.
   useEffect(() => {
-    if (quote.marketState !== "REGULAR") return;
+    if (quote.marketState !== "REGULAR" && hasPrice) return;
     const id = setInterval(() => {
       if (document.visibilityState === "visible") tickQuoteRefresh({ silent: true });
     }, 45_000);
     return () => clearInterval(id);
-  }, [quote.marketState, tickQuoteRefresh]);
+  }, [quote.marketState, hasPrice, tickQuoteRefresh]);
 
   // No focus/foreground auto-refresh: it would switch the order buttons off on every return to
   // the tab until the data came back.

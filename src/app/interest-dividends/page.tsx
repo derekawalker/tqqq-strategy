@@ -12,7 +12,7 @@ import { CARD_RADIUS } from "@/lib/cardStyles";
 
 const outfit = Outfit({ subsets: ["latin"] });
 
-import { fmt, fmtDateShort as fmtDate, createMask } from "@/lib/format";
+import { fmtMoney, fmtDateShort as fmtDate, createMask } from "@/lib/format";
 import { useAccountColor } from "@/lib/hooks/useAccountColor";
 
 export default function InterestDividendsPage() {
@@ -84,7 +84,7 @@ export default function InterestDividendsPage() {
           <Stack align="center" gap={4}>
             <Text size="xs" c="dimmed" tt="uppercase" fw={600} lts={0.5}>Dividends</Text>
             <Text fw={800} size="xl" c={totalDividends < 0 ? "red" : "white"} className={outfit.className}>
-              {mask(`$${fmt(totalDividends)}`)}
+              {mask(fmtMoney(totalDividends))}
             </Text>
           </Stack>
         </Paper>
@@ -92,7 +92,7 @@ export default function InterestDividendsPage() {
           <Stack align="center" gap={4}>
             <Text size="xs" c="dimmed" tt="uppercase" fw={600} lts={0.5}>Interest</Text>
             <Text fw={800} size="xl" c={totalInterest < 0 ? "red" : "white"} className={outfit.className}>
-              {mask(`$${fmt(totalInterest)}`)}
+              {mask(fmtMoney(totalInterest))}
             </Text>
           </Stack>
         </Paper>
@@ -100,7 +100,7 @@ export default function InterestDividendsPage() {
           <Stack align="center" gap={4}>
             <Text size="xs" c="dimmed" tt="uppercase" fw={600} lts={0.5}>Total</Text>
             <Text fw={800} size="xl" c={total < 0 ? "red" : "white"} className={outfit.className}>
-              {mask(`$${fmt(total)}`)}
+              {mask(fmtMoney(total))}
             </Text>
           </Stack>
         </Paper>
@@ -141,7 +141,7 @@ export default function InterestDividendsPage() {
                     </Table.Td>
                     <Table.Td ta="right">
                       <Text size="sm" c={t.amount >= 0 ? color : "red"}>
-                        {mask(`${t.amount >= 0 ? "+" : ""}$${fmt(Math.abs(t.amount))}`)}
+                        {mask(fmtMoney(t.amount, true))}
                       </Text>
                     </Table.Td>
                   </Table.Tr>

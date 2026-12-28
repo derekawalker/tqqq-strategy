@@ -64,6 +64,8 @@ export async function restoreBackup(
   const backup = data.value as Record<string, unknown>;
   for (const key of keys) {
     if (!(key in backup)) continue;
+    // Keep what's being replaced, so a mistaken restore can be undone
+    await writeSetting(`${key}:beforeRestore`, await readSetting(key));
     await writeSetting(key, backup[key]);
   }
 }

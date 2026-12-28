@@ -4,16 +4,11 @@ import { Paper, Text, Stack, Group, Tooltip } from "@mantine/core";
 import { IconInfoCircle } from "@tabler/icons-react";
 import { useRouter } from "next/navigation";
 import { useApp } from "@/lib/context/AppContext";
-import { createMask } from "@/lib/format";
+import { createMask, fmtMoney } from "@/lib/format";
 import { useAccountColor } from "@/lib/hooks/useAccountColor";
 import { useCardBg } from "@/lib/hooks/useCardBg";
 import { useCashStress } from "@/lib/hooks/useCashStress";
 import { CARD_RADIUS, CARD_LABEL_STYLE } from "@/lib/cardStyles";
-
-function fmtMoney(n: number) {
-  const prefix = n < 0 ? "-$" : "$";
-  return `${prefix}${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
-}
 
 /**
  * Cash double-commitment stress card: in a fast drop, unpurchased ladder
@@ -39,12 +34,10 @@ export function CashStressCard() {
     );
   }
 
-  const { worst, cashAvailable } = stress;
+  const { worst, cashAvailable, runsOutAt, currentPrice } = stress;
   const hasShortfall = (worst?.shortfall ?? 0) > 0;
   const headline = worst
-    ? hasShortfall
-      ? `-${mask(fmtMoney(worst.shortfall))}`
-      : `+${mask(fmtMoney(-worst.shortfall))}`
+    ? mask(fmtMoney(-worst.shortfall, true, 0))
     : "—";
   const headlineColor = hasShortfall ? "var(--mantine-color-red-6)" : "white";
 
@@ -54,7 +47,7 @@ export function CashStressCard() {
         <Group gap={4} align="center">
           <Text c="dimmed" tt="uppercase" fw={600} style={CARD_LABEL_STYLE}>Cash Stress</Text>
           <Tooltip
-            label="Worst-case shortfall if the ladder's remaining buy levels and any open short TQQQ puts all get hit in a fast drop, vs. cash available now."
+            label="Worst-case shortfall if the ladder's remaining buy levels and any open short TQQQ puts all get hit in a fast drop, vs. your cash and money market funds."
             withArrow
             multiline
             w={260}
@@ -69,7 +62,12 @@ export function CashStressCard() {
         {worst && (
           <Text size="xs" c="dimmed" ta="center">
             {hasShortfall ? "short" : "surplus"} at ${worst.price.toFixed(2)} ({worst.pctFromCurrent.toFixed(0)}%) ·
-            {" "}need {mask(fmtMoney(worst.totalNeeded))}, have {mask(fmtMoney(cashAvailable))}
+            {" "}need {mask(fmtMoney(worst.totalNeeded, false, 0))}, have {mask(fmtMoney(cashAvailable, false, 0))}
+          </Text>
+        )}
+        {hasShortfall && runsOutAt != null && (
+          <Text size="xs" c="red.4" ta="center">
+            Cash runs out at {mask(fmtMoney(runsOutAt))} ({((runsOutAt / currentPrice - 1) * 100).toFixed(0)}%)
           </Text>
         )}
       </Stack>

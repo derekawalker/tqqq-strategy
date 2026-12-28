@@ -9,6 +9,7 @@ import {
   parseOptionPosition,
   parseExpiredOptionOrder,
   parseTransaction,
+  feesByOrder,
   OPEN_ORDER_STATUSES,
   FilledOrder,
   FilledOptionOrder,
@@ -78,20 +79,22 @@ async function fetchAllPages(baseUrl: string, perPage?: number): Promise<any[]> 
 async function fetchHistory(accountNumber: string, fromDate: Date, toDate: Date): Promise<AccountHistory> {
   const from = fromDate.toISOString().slice(0, 10);
   const to = toDate.toISOString().slice(0, 10);
-  const [filledRaw, rxDeliverRaw, moneyMovementRaw] = await Promise.all([
+  const [filledRaw, rxDeliverRaw, moneyMovementRaw, tradesRaw] = await Promise.all([
     fetchAllPages(`/accounts/${accountNumber}/orders?status[]=Filled&status[]=Partially+Filled&start-date=${from}&end-date=${to}`, ORDERS_PER_PAGE),
     fetchAllPages(`/accounts/${accountNumber}/transactions?types[]=Receive+Deliver&start-date=${from}&end-date=${to}`),
     fetchAllPages(`/accounts/${accountNumber}/transactions?types[]=Money+Movement&start-date=${from}&end-date=${to}`),
+    fetchAllPages(`/accounts/${accountNumber}/transactions?types[]=Trade&start-date=${from}&end-date=${to}`),
   ]);
 
   const mergedRaw = mergePartialFills(filledRaw);
+  const fees = feesByOrder(tradesRaw);
 
   const filled: FilledOrder[] = mergedRaw
-    .map((o) => parseFilledOrder(o, accountNumber))
+    .map((o) => parseFilledOrder(o, accountNumber, fees))
     .filter((o): o is FilledOrder => o !== null);
 
   const filledOptions: FilledOptionOrder[] = mergedRaw.flatMap((o) =>
-    parseFilledOptionOrder(o, accountNumber),
+    parseFilledOptionOrder(o, accountNumber, fees),
   );
 
   const expiredOptions: ExpiredOptionOrder[] = rxDeliverRaw
@@ -150,7 +153,7 @@ async function fetchAccountData(accountNumber: string): Promise<AccountSlice> {
     const mv = Math.abs(parseFloat(p["market-value"] ?? "0")) || Math.abs(closePrice * qty * multiplier);
     if (sym === "TQQQ" && type === "Equity") tqqqValue += mv;
     else if (MONEY_MARKET_SYMBOLS.includes(sym)) moneyMarketValue += mv;
-    else if (type === "Equity Option") optionsValue += mv;
+    else if (type === "Equity Option") optionsValue += p["quantity-direction"] === "Short" ? -mv : mv;
     else otherValue += mv;
   }
 

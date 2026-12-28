@@ -8,6 +8,7 @@ import {
   CartesianGrid, Tooltip, ReferenceLine, ReferenceDot, Customized,
 } from "recharts";
 import { useApp } from "@/lib/context/AppContext";
+import { createMask } from "@/lib/format";
 import { useLevels } from "@/lib/hooks/useLevels";
 import { useChartCandles } from "@/lib/hooks/useChartCandles";
 import { fmtTime, fmtDateTime } from "@/lib/format";
@@ -41,7 +42,8 @@ function LegendDash({ color }: { color: string }) {
 }
 
 export default function ChartPage() {
-  const { quote } = useApp();
+  const { quote, privacyMode } = useApp();
+  const mask = createMask(privacyMode);
   const levelsSummary = useLevels();
   const isMobile = useMediaQuery("(max-width: 768px)");
 
@@ -190,13 +192,13 @@ export default function ChartPage() {
             {/* Current level buy price */}
             {currentSellPrice && (
               <ReferenceLine y={currentSellPrice} stroke={currentLevelColor} strokeDasharray="5 3" strokeWidth={1.5}
-                label={{ value: `$${currentSellPrice.toFixed(2)}`, position: "right", fill: currentLevelColor, fontSize: 11 }} />
+                label={{ value: mask(`$${currentSellPrice.toFixed(2)}`), position: "right", fill: currentLevelColor, fontSize: 11 }} />
             )}
 
             {/* Next level buy price */}
             {nextBuyPrice && (
               <ReferenceLine y={nextBuyPrice} stroke={nextLevelColor} strokeDasharray="5 3" strokeWidth={1.5}
-                label={{ value: `$${nextBuyPrice.toFixed(2)}`, position: "right", fill: nextLevelColor, fontSize: 11 }} />
+                label={{ value: mask(`$${nextBuyPrice.toFixed(2)}`), position: "right", fill: nextLevelColor, fontSize: 11 }} />
             )}
 
             {/* Current price */}

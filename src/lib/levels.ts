@@ -184,6 +184,15 @@ export function computeCurrentLevel(levels: Level[], orders: FillOrder[]): numbe
   return current;
 }
 
+const LEVEL_COUNT = 88;
+
+/** Level 0's share of the ladder's cash. A factor of 1 splits it evenly. */
+export function firstLevelShare(reductionFactor: number): number {
+  return reductionFactor === 1
+    ? 1 / LEVEL_COUNT
+    : (1 - reductionFactor) / (1 - Math.pow(reductionFactor, LEVEL_COUNT));
+}
+
 export function computeLevels(
   levelStartingCash: number,
   initialLotPrice: number,
@@ -191,9 +200,9 @@ export function computeLevels(
   reductionFactor: number
 ): Level[] {
   const R = reductionFactor;
-  const K = (1 - R) / (1 - Math.pow(R, 88));
+  const K = firstLevelShare(R);
 
-  return Array.from({ length: 88 }, (_, n) => {
+  return Array.from({ length: LEVEL_COUNT }, (_, n) => {
     const buyPrice = initialLotPrice * (1 - 0.01 * n);
     const allocated = levelStartingCash * K * Math.pow(R, n);
     const shares = Math.round(allocated / buyPrice);

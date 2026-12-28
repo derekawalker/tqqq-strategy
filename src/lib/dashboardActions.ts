@@ -6,7 +6,8 @@
  * `kind` to an icon/href.
  */
 
-import type { Level } from "./levels";
+import { fmtMoney } from "./format";
+import { matchOrder, type Level } from "./levels";
 import type { OptionPosition } from "./schwab/parse";
 import type { WorkingOrder } from "./schwab/parse";
 
@@ -24,6 +25,7 @@ export interface QueueAction {
   /** Days until this step is due (0 = act now). */
   daysAway: number;
   title: string;
+  /** Holds the amounts, so privacy mode can hide it whole. */
   detail: string;
   color: string;
   href: string;
@@ -54,7 +56,7 @@ export function optionQueueActions(shortOptions: OptionPosition[]): QueueAction[
         priority: 1,
         daysAway: 0,
         title: `${label} — ${(capturedPct * 100).toFixed(0)}% captured, close & redeploy`,
-        detail: `Credit ${credit.toFixed(0)}, cost to close ${costToClose.toFixed(0)}. Past the 50% capture line — diminishing theta from here isn't worth the remaining gamma risk.`,
+        detail: `Credit ${fmtMoney(credit, false, 0)}, cost to close ${fmtMoney(costToClose, false, 0)}. Past the 50% capture line — diminishing theta from here isn't worth the remaining gamma risk.`,
         color: "teal",
         href: "/options",
       });
@@ -65,23 +67,6 @@ export function optionQueueActions(shortOptions: OptionPosition[]): QueueAction[
 
 /** How close (as a fraction of price) a level counts as "near spot" / actionable now. */
 const LADDER_NEAR_PCT = 0.02;
-/** How close a working order's limit must sit to a level's price to count as already covering it. */
-const WORKING_ORDER_MATCH_TOLERANCE = 0.01;
-
-function hasMatchingWorkingOrder(
-  workingOrders: WorkingOrder[],
-  side: "BUY" | "SELL",
-  shares: number,
-  price: number,
-): boolean {
-  return workingOrders.some(
-    (o) =>
-      o.side === side &&
-      o.shares === shares &&
-      Math.abs(o.limitPrice - price) <= price * WORKING_ORDER_MATCH_TOLERANCE,
-  );
-}
-
 /**
  * Flag ladder buy/sell levels within LADDER_NEAR_PCT of the current price that
  * don't already have a matching working order — i.e., a rung the ladder
@@ -96,31 +81,35 @@ export function ladderQueueActions(
   if (currentPrice <= 0) return [];
   const actions: QueueAction[] = [];
   const band = currentPrice * LADDER_NEAR_PCT;
+  // The same matching the working orders page uses, so the two never disagree
+  const covered = new Set(
+    workingOrders.map((o) => `${o.side}-${levels[matchOrder(levels, o.side, o.shares, o.limitPrice)]?.n}`),
+  );
 
   for (const level of levels) {
     const owned = ownedLevelIndices.has(level.n);
     if (!owned && Math.abs(level.buyPrice - currentPrice) <= band && level.buyPrice >= currentPrice - band) {
-      if (!hasMatchingWorkingOrder(workingOrders, "BUY", level.shares, level.buyPrice)) {
+      if (!covered.has(`BUY-${level.n}`)) {
         actions.push({
           kind: "ladder-buy-due",
           source: "ladder",
           priority: 3,
           daysAway: 0,
-          title: `Ladder buy due — level ${level.n} at $${level.buyPrice.toFixed(2)}`,
-          detail: `${level.shares} sh at $${level.buyPrice.toFixed(2)} — no matching working order found.`,
+          title: `Ladder buy due — level ${level.n}`,
+          detail: `${level.shares} sh at $${level.buyPrice.toFixed(2)} — ${level.buyPrice > currentPrice ? "above the current price, so it would fill right away" : "no matching working order found"}.`,
           color: "teal",
           href: "/working-orders",
         });
       }
     }
     if (owned && Math.abs(level.sellPrice - currentPrice) <= band) {
-      if (!hasMatchingWorkingOrder(workingOrders, "SELL", level.shares, level.sellPrice)) {
+      if (!covered.has(`SELL-${level.n}`)) {
         actions.push({
           kind: "ladder-sell-due",
           source: "ladder",
           priority: 3,
           daysAway: 0,
-          title: `Ladder sell due — level ${level.n} at $${level.sellPrice.toFixed(2)}`,
+          title: `Ladder sell due — level ${level.n}`,
           detail: `${level.shares} sh at $${level.sellPrice.toFixed(2)} — no matching working order found.`,
           color: "teal",
           href: "/working-orders",

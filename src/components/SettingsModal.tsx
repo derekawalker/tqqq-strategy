@@ -52,7 +52,7 @@ const EMPTY_SETTINGS: AccountSettings = {
 };
 
 export default function SettingsModal({ opened, onClose }: SettingsModalProps) {
-  const { activeAccount, updateAccountColor, updateAccountSettings } = useApp();
+  const { activeAccount, privacyMode, updateAccountColor, updateAccountSettings } = useApp();
   const isMobile = useMediaQuery("(max-width: 768px)");
   const [draft, setDraft] = useState<AccountSettings>(EMPTY_SETTINGS);
 
@@ -98,7 +98,7 @@ export default function SettingsModal({ opened, onClose }: SettingsModalProps) {
     <Modal
       opened={opened}
       onClose={onClose}
-      title="Account Settings"
+      title={`Account Settings: ${privacyMode ? `•••${activeAccount.accountNumber.slice(-3)}` : activeAccount.accountName}`}
       size="md"
       padding="lg"
     >
@@ -120,6 +120,7 @@ export default function SettingsModal({ opened, onClose }: SettingsModalProps) {
             />
             <NumberInput
               label="Initial Cash"
+              min={0}
               placeholder="0.00"
               prefix="$"
               decimalScale={2}
@@ -150,6 +151,7 @@ export default function SettingsModal({ opened, onClose }: SettingsModalProps) {
           <SimpleGrid cols={2} spacing="sm">
             <NumberInput
               label="Level Starting Cash"
+              min={1}
               placeholder="0.00"
               prefix="$"
               decimalScale={2}
@@ -160,6 +162,7 @@ export default function SettingsModal({ opened, onClose }: SettingsModalProps) {
             />
             <NumberInput
               label="Initial Lot Price"
+              min={0.01}
               placeholder="0.00"
               prefix="$"
               decimalScale={2}
@@ -170,6 +173,8 @@ export default function SettingsModal({ opened, onClose }: SettingsModalProps) {
             />
             <NumberInput
               label="Sell Percentage"
+              min={0.01}
+              max={100}
               placeholder="0.00"
               suffix="%"
               decimalScale={2}
@@ -179,6 +184,8 @@ export default function SettingsModal({ opened, onClose }: SettingsModalProps) {
             />
             <NumberInput
               label="Reduction Factor"
+              min={0.5}
+              max={1}
               placeholder="0.000"
               decimalScale={3}
               step={0.001}

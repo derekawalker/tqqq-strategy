@@ -88,6 +88,16 @@ describe("ladderQueueActions", () => {
     expect(actions.some((a) => a.title.includes("level 0"))).toBe(false);
   });
 
+  it("treats an order at the level's price as covering it, even with an old share count", () => {
+    const order = { orderId: 1, accountNumber: "1", side: "BUY" as const, shares: 7, limitPrice: 100, enteredTime: "", status: "Live" };
+    expect(ladderQueueActions(levels, new Set(), 100, [order])).toEqual([]);
+  });
+
+  it("says when a buy would fill right away", () => {
+    const [a] = ladderQueueActions(levels, new Set(), 99, []);
+    expect(a.detail).toContain("fill right away");
+  });
+
   it("returns nothing for a non-positive current price", () => {
     expect(ladderQueueActions(levels, new Set(), 0, [])).toEqual([]);
   });

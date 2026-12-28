@@ -6,9 +6,9 @@ import { IconCheck, IconPlayerPlayFilled } from "@tabler/icons-react";
 import { useMediaQuery } from "@mantine/hooks";
 import { useApp } from "@/lib/context/AppContext";
 import { useLevels } from "@/lib/hooks/useLevels";
-import { cumulativeShares, expectedShares, levelForPrice } from "@/lib/levels";
+import { cumulativeShares, expectedShares, firstLevelShare, levelForPrice } from "@/lib/levels";
 import { useBalances } from "@/lib/hooks/useBalances";
-import { fmt, createMask } from "@/lib/format";
+import { fmt, fmtMoney, createMask } from "@/lib/format";
 import { useAccountColor } from "@/lib/hooks/useAccountColor";
 import { MiniChartCard } from "@/components/MiniChartCard";
 import { CARD_RADIUS } from "@/lib/cardStyles";
@@ -95,7 +95,7 @@ export default function LevelsPage() {
   const level0Shares: number | null =
     R !== null && !quote.loading && quote.price > 0 && effectiveBalance
       ? Math.round(
-          (effectiveBalance * ((1 - R) / (1 - Math.pow(R, 88)))) / quote.price
+          (effectiveBalance * firstLevelShare(R)) / quote.price
         )
       : null;
 
@@ -119,7 +119,7 @@ export default function LevelsPage() {
         </Text>
         {(level0Shares !== null || balance?.totalValue) && (
           <Tooltip
-            label={`Level 0 buy using $${fmt(effectiveBalance!, 0)} at current price $${fmt(quote.price)}`}
+            label={`Level 0 buy using ${mask(`$${fmt(effectiveBalance!, 0)}`)} at current price $${fmt(quote.price)}`}
             withArrow
             disabled={level0Shares === null}
           >
@@ -133,7 +133,7 @@ export default function LevelsPage() {
               }}
             >
               <NumberInput
-                placeholder={balance?.totalValue ? `${fmt(balance.totalValue, 0)}` : "Balance"}
+                placeholder={balance?.totalValue ? mask(fmt(balance.totalValue, 0)) : "Balance"}
                 value={customBalance}
                 onChange={setCustomBalance}
                 prefix="$"
@@ -196,15 +196,13 @@ export default function LevelsPage() {
                 <Text
                   size="xs"
                   c={
-                    ownedLevels.length > 0 && !quote.loading
+                    ownedLevels.length > 0 && quote.price > 0
                       ? totalGainLossColor
                       : "dimmed"
                   }
                 >
-                  {ownedLevels.length > 0 && !quote.loading
-                    ? mask(
-                        `${totalGainLoss >= 0 ? "+" : ""}$${fmt(totalGainLoss)}`,
-                      )
+                  {ownedLevels.length > 0 && quote.price > 0
+                    ? mask(fmtMoney(totalGainLoss, true))
                     : "—"}
                 </Text>
               </Table.Th>
@@ -218,7 +216,7 @@ export default function LevelsPage() {
             const progress = inRange
               ? Math.min(100, ((quote.price - buyPrice) / (sellPrice - buyPrice)) * 100)
               : 0;
-            const gainLoss = owned ? (quote.price - buyPrice) * shares : null;
+            const gainLoss = owned && quote.price > 0 ? (quote.price - buyPrice) * shares : null;
             const gainLossColor =
               gainLoss == null ? undefined : gainLoss >= 0 ? "teal" : "red";
 
@@ -278,7 +276,7 @@ export default function LevelsPage() {
                     <Table.Td>
                       {gainLoss != null && (
                         <Text size="sm" c={gainLossColor}>
-                          {mask(`${gainLoss >= 0 ? "+" : ""}$${fmt(gainLoss)}`)}
+                          {mask(fmtMoney(gainLoss, true))}
                         </Text>
                       )}
                     </Table.Td>

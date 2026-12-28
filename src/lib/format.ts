@@ -2,6 +2,10 @@
 export const fmt = (n: number, decimals = 2): string =>
   n.toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
 
+/** "-$1,234.50", or "+$1,234.50" with `showPlus`. */
+export const fmtMoney = (n: number, showPlus = false, decimals = 2): string =>
+  `${n < 0 ? "-" : showPlus && n > 0 ? "+" : ""}$${fmt(Math.abs(n), decimals)}`;
+
 /** "Jan 1, 2026" */
 export const fmtDate = (iso: string): string =>
   // A bare YYYY-MM-DD parses as midnight UTC, which is the day before in US time zones

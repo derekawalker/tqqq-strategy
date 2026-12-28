@@ -53,3 +53,32 @@ export function computeAccountGain(opts: {
 
   return { totalGain, totalGainPct, annualROI, netTransfers, deposits };
 }
+
+/**
+ * Several accounts' gains as one. Each account's capital counts for as long as it has been
+ * invested, so a new account doesn't have its few months stretched over the oldest one's years.
+ * Null for whatever an account is missing the data for.
+ */
+export function combineAccountGains(
+  accounts: { gain: number | null; initialCash: number | null; deposits: number; startingDate: Date | null }[],
+  now: number,
+): Pick<AccountGain, "totalGain" | "totalGainPct" | "annualROI"> {
+  if (accounts.length === 0 || accounts.some((a) => a.gain === null)) {
+    return { totalGain: null, totalGainPct: null, annualROI: null };
+  }
+  let totalGain = 0;
+  let basis = 0;
+  let capitalYears = 0;
+  for (const a of accounts) {
+    const capital = (a.initialCash ?? 0) + a.deposits;
+    const days = a.startingDate ? Math.max(1, (now - a.startingDate.getTime()) / 86400000) : NaN;
+    totalGain += a.gain ?? 0;
+    basis += capital;
+    capitalYears += (capital * days) / 365;
+  }
+  return {
+    totalGain,
+    totalGainPct: basis > 0 ? (totalGain / basis) * 100 : null,
+    annualROI: capitalYears > 0 ? (totalGain / capitalYears) * 100 : null,
+  };
+}

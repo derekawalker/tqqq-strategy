@@ -22,7 +22,8 @@ import { CARD_RADIUS } from "@/lib/cardStyles";
 import { useMediaQuery } from "@mantine/hooks";
 import { useApp } from "@/lib/context/AppContext";
 import { useLevels } from "@/lib/hooks/useLevels";
-import { createMask, fmt } from "@/lib/format";
+import { createMask, fmt, fmtMoney } from "@/lib/format";
+import { openOptionProfit } from "@/lib/optionTrades";
 import { useAccountColor } from "@/lib/hooks/useAccountColor";
 import {
   IconArrowRight,
@@ -532,7 +533,6 @@ function OptionsSummaryCard({
   privacyMode: boolean;
 }) {
   const mask = createMask(privacyMode);
-  const valueSign = totalValue >= 0 ? "+" : "";
   return (
     <Paper
       p="sm"
@@ -542,7 +542,7 @@ function OptionsSummaryCard({
       <Group gap={0} wrap="nowrap">
         <SummaryStat
           label="Open Value"
-          value={mask(`${valueSign}$${totalValue.toFixed(2)}`)}
+          value={mask(fmtMoney(totalValue, true))}
           valueColor={
             totalValue >= 0
               ? `var(--mantine-color-${color}-4)`
@@ -582,6 +582,26 @@ function progressPct(
   );
 }
 
+/** A bought put has a cost and a value, not a credit to earn down. */
+function BoughtPutAdvice({ position, mask }: { position: OptionPosition; mask: (s: string) => string }) {
+  const profit = openOptionProfit(position);
+  const stats = [
+    { label: "Paid", value: fmtMoney(position.averagePrice * position.longQty * 100) },
+    { label: "Worth now", value: fmtMoney(Math.abs(position.marketValue)) },
+    { label: "Profit", value: fmtMoney(profit, true), color: profit < 0 ? "red.5" : "lime.5" },
+  ];
+  return (
+    <Group gap="xl" justify="center" align="center">
+      {stats.map(({ label, value, color }) => (
+        <Stack key={label} gap={0} align="center">
+          <Text size="xs" c="dimmed" tt="uppercase" fw={600} style={{ fontSize: 9, letterSpacing: "0.04em" }}>{label}</Text>
+          <Text size="xs" c={color}>{mask(value)}</Text>
+        </Stack>
+      ))}
+    </Group>
+  );
+}
+
 function PositionAdvice({
   position,
   privacyMode,
@@ -590,6 +610,8 @@ function PositionAdvice({
   privacyMode: boolean;
 }) {
   const mask = createMask(privacyMode);
+  if (position.longQty > 0) return <BoughtPutAdvice position={position} mask={mask} />;
+
   const lime = "var(--mantine-color-lime-5)";
   const yellow = "var(--mantine-color-yellow-5)";
   const red = "var(--mantine-color-red-5)";
@@ -860,7 +882,7 @@ function buildPutRows(
     const strike = m.strike;
     const levelNums = m.levelNums;
     const inSafeZone = strike <= safeEdge;
-    const itm = strike > currentPrice;
+    const itm = currentPrice > 0 && strike > currentPrice;
     const isCurrent = m.isCurrent;
 
     const levelShares = m.levelShares;
@@ -935,11 +957,14 @@ function PositionCells({
         )
       : null;
   const dte = daysUntil(position.expiry);
-  const pct = progressPct(
-    position.averagePrice,
-    position.marketValue,
-    position.shortQty,
-  );
+  const isLong = position.longQty > 0;
+  const contracts = position.shortQty || position.longQty;
+  const openAmount = position.averagePrice * contracts * 100;
+  // Sold: how much of the credit is earned. Bought: how much of the cost is left.
+  const pct = isLong
+    ? openAmount > 0 ? (Math.abs(position.marketValue) / openAmount) * 100 : 0
+    : progressPct(position.averagePrice, position.marketValue, position.shortQty);
+  const barPct = Math.min(100, pct);
   const totalDays = position.openedAt
     ? Math.max(
         dte + 1,
@@ -969,11 +994,10 @@ function PositionCells({
           {position.longQty > 0 && (
             <Badge
               size="sm"
-              color="red"
-              variant="filled"
-              leftSection={<IconAlertTriangle size={10} />}
+              color="grape"
+              variant="light"
             >
-              BTO ×{position.longQty}
+              +{position.longQty}
             </Badge>
           )}
           {position.shortQty > 0 && (
@@ -994,11 +1018,8 @@ function PositionCells({
         style={withBorder ? { borderTop: POSITION_BORDER } : undefined}
       >
         {(() => {
-          const credit = position.averagePrice * position.shortQty * 100;
-          const costToClose = Math.abs(position.marketValue);
-          const value = credit - costToClose;
-          const currentPricePerShare =
-            position.shortQty > 0 ? costToClose / (position.shortQty * 100) : 0;
+          const value = openOptionProfit(position);
+          const currentPricePerShare = Math.abs(position.marketValue) / (contracts * 100);
           return (
             <Stack gap={1} align="flex-end">
               <Group gap={3} align="center" wrap="nowrap">
@@ -1017,7 +1038,7 @@ function PositionCells({
                 </Text>
               </Group>
               <Text size="sm" c={value >= 0 ? color : "red"}>
-                {mask(`${value >= 0 ? "+" : ""}$${value.toFixed(2)}`)}
+                {mask(fmtMoney(value, true))}
               </Text>
             </Stack>
           );
@@ -1072,9 +1093,9 @@ function PositionCells({
             <Box
               style={{
                 height: "100%",
-                width: `${pct}%`,
+                width: `${barPct}%`,
                 borderRadius: 999,
-                background: `color-mix(in srgb, var(--mantine-color-gray-6) ${100 - pct}%, var(--mantine-color-${color}-5) ${pct}%)`,
+                background: `color-mix(in srgb, var(--mantine-color-gray-6) ${100 - barPct}%, var(--mantine-color-${color}-5) ${barPct}%)`,
               }}
             />
           </Box>
@@ -1086,9 +1107,7 @@ function PositionCells({
               of
             </Text>
             <Text size="xs" c="dimmed">
-              {mask(
-                `$${(position.averagePrice * position.shortQty * 100).toFixed(2)}`,
-              )}
+              {mask(fmtMoney(openAmount))}
             </Text>
           </Box>
         </Stack>
@@ -1187,7 +1206,7 @@ function PutsTable({
 
       <OptionsSummaryCard
         totalValue={totalValue}
-        availableLabel="Cash Available"
+        availableLabel="Buying Power"
         availableValue={mask(`$${fmt(availableCash)}`)}
         color={color}
         privacyMode={privacyMode}
@@ -1195,18 +1214,17 @@ function PutsTable({
 
       {btoPositions.length > 0 && (
         <Alert
-          color="red"
+          color="grape"
           variant="light"
-          icon={<IconAlertTriangle size={16} />}
         >
           <Text size="sm" fw={600}>
-            Accidental BUY TO OPEN detected
+            Bought puts open
           </Text>
           <Text size="xs" c="dimmed">
             {btoPositions
-              .map((p) => `$${p.strike.toFixed(2)} put ×${p.longQty}`)
-              .join(", ")}{" "}
-            — sell to close ASAP
+              .map((p) => mask(`$${p.strike.toFixed(2)} put ×${p.longQty} (${fmtMoney(openOptionProfit(p), true)})`))
+              .join(", ")}
+            . Not part of the ladder.
           </Text>
         </Alert>
       )}
@@ -1487,7 +1505,7 @@ function OptionsPageInner() {
     () =>
       puts.reduce(
         (sum, p) =>
-          sum + p.averagePrice * p.shortQty * 100 - Math.abs(p.marketValue),
+          sum + openOptionProfit(p),
         0,
       ),
     [puts],

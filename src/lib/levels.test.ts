@@ -379,3 +379,11 @@ describe("duplicateOrderKeys", () => {
     expect([...duplicateOrderKeys([], [buy(3, "Live"), buy(3, "Live")])]).toEqual([`BUY-S${levels[3].shares}`]);
   });
 });
+
+describe("reduction factor of 1", () => {
+  it("splits the cash evenly instead of dividing by zero", () => {
+    const levels = computeLevels(88000, 50, 5, 1);
+    expect(levels[0].shares).toBe(20);
+    expect(levels.every((l) => Number.isFinite(l.shares))).toBe(true);
+  });
+});

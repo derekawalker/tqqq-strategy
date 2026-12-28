@@ -160,7 +160,7 @@ async function fetchAccountData(accountNumber: string, hash: string, from365: st
     const mv: number = Math.abs(p.marketValue ?? 0);
     if (symbol === "TQQQ" && assetType !== "OPTION") tqqqValue += mv;
     else if (MONEY_MARKET_SYMBOLS.includes(symbol)) moneyMarketValue += mv;
-    else if (assetType === "OPTION") optionsValue += mv;
+    else if (assetType === "OPTION") optionsValue += p.marketValue ?? 0; // sold options are negative
     else otherValue += mv;
   }
   const balance: AccountBalance | null = account ? {

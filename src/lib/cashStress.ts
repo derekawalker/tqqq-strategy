@@ -39,7 +39,8 @@ export interface CashStressPoint {
  * @param shortPuts        open short TQQQ puts (exclude long puts — those
  *                          are QQQ and don't create assignment cash demand)
  * @param currentPrice     current TQQQ price
- * @param cashAvailable    cash on hand (e.g. cashAvailableForTrading)
+ * @param cashAvailable    cash and money market funds, before anything set aside for puts or
+ *                          open orders: both are counted here as demand
  */
 export function computeCashStress(opts: {
   levels: Level[];
@@ -89,6 +90,29 @@ export function computeCashStress(opts: {
   }
 
   return points;
+}
+
+/**
+ * The highest price at which demand passes the cash on hand, or null if it never does.
+ * Demand only grows as price falls, so everything below it is short too.
+ */
+export function cashRunsOutAt(opts: {
+  levels: Level[];
+  ownedLevelIndices: Set<number>;
+  shortPuts: ShortPut[];
+  currentPrice: number;
+  cashAvailable: number;
+}): number | null {
+  const demands = [
+    ...opts.levels.filter((l) => !opts.ownedLevelIndices.has(l.n)).map((l) => ({ price: l.buyPrice, cost: l.cost })),
+    ...opts.shortPuts.map((p) => ({ price: p.strike, cost: p.strike * 100 * p.shortQty })),
+  ].sort((a, b) => b.price - a.price);
+  let needed = 0;
+  for (const { price, cost } of demands) {
+    needed += cost;
+    if (needed > opts.cashAvailable) return Math.min(price, opts.currentPrice);
+  }
+  return null;
 }
 
 /** The worst (largest) shortfall across a stress sweep, or null if none/empty. */

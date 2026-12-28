@@ -1,6 +1,7 @@
 "use client";
 
-import { Paper, Stack, Group, Text, ThemeIcon, Box, Skeleton } from "@mantine/core";
+import { useState } from "react";
+import { UnstyledButton, Paper, Stack, Group, Text, ThemeIcon, Box, Skeleton } from "@mantine/core";
 import { useRouter } from "next/navigation";
 import {
   IconChartCandle,
@@ -9,6 +10,8 @@ import {
 } from "@tabler/icons-react";
 import { CARD_RADIUS, CARD_LABEL_STYLE } from "@/lib/cardStyles";
 import { useCardBg } from "@/lib/hooks/useCardBg";
+import { useApp } from "@/lib/context/AppContext";
+import { createMask } from "@/lib/format";
 import { useActionQueue } from "@/lib/hooks/useActionQueue";
 import type { QueueAction, QueueSource } from "@/lib/dashboardActions";
 
@@ -25,6 +28,7 @@ function awayLabel(daysAway: number): string {
 
 function ActionRow({ action, index }: { action: QueueAction; index: number }) {
   const router = useRouter();
+  const mask = createMask(useApp().privacyMode);
   const color = action.color === "dimmed" ? "gray" : action.color;
   const isNext = index === 0;
   return (
@@ -50,7 +54,7 @@ function ActionRow({ action, index }: { action: QueueAction; index: number }) {
           <Text size="sm" fw={isNext ? 700 : 600}>{action.title}</Text>
           <Text size="xs" c="dimmed" style={{ flexShrink: 0 }}>{awayLabel(action.daysAway)}</Text>
         </Group>
-        <Text size="xs" c="dimmed">{action.detail}</Text>
+        <Text size="xs" c="dimmed">{mask(action.detail)}</Text>
       </Box>
     </Group>
   );
@@ -64,6 +68,7 @@ function ActionRow({ action, index }: { action: QueueAction; index: number }) {
 export function ActionQueueCard() {
   const bg = useCardBg("dark");
   const actions = useActionQueue();
+  const [showAll, setShowAll] = useState(false);
 
   if (actions === null) {
     return (
@@ -90,7 +95,7 @@ export function ActionQueueCard() {
     );
   }
 
-  const shown = actions.slice(0, 5);
+  const shown = showAll ? actions : actions.slice(0, 5);
 
   return (
     <Paper p="md" radius={CARD_RADIUS} style={{ background: bg }}>
@@ -101,8 +106,10 @@ export function ActionQueueCard() {
         {shown.map((action, i) => (
           <ActionRow key={`${action.source}-${action.kind}-${i}`} action={action} index={i} />
         ))}
-        {actions.length > shown.length && (
-          <Text size="9px" c="dimmed" ta="right">+{actions.length - shown.length} more</Text>
+        {actions.length > 5 && (
+          <UnstyledButton onClick={() => setShowAll((v) => !v)} style={{ alignSelf: "flex-end" }}>
+            <Text size="xs" c="dimmed">{showAll ? "Show fewer" : `+${actions.length - shown.length} more`}</Text>
+          </UnstyledButton>
         )}
       </Stack>
     </Paper>

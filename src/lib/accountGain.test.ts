@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { computeAccountGain } from "./accountGain";
+import { combineAccountGains, computeAccountGain } from "./accountGain";
 import type { Transaction } from "@/lib/accountData";
 
 const NOW = new Date("2026-07-08T12:00:00Z").getTime();
@@ -105,5 +105,23 @@ describe("computeAccountGain", () => {
     expect(r.totalGain).toBeNull();
     expect(r.totalGainPct).toBeNull();
     expect(r.netTransfers).toBe(5000);
+  });
+});
+
+describe("combineAccountGains", () => {
+  const yearsAgo = (y: number) => new Date(NOW - y * 365 * 86400000);
+  it("weights each account by its capital and time invested", () => {
+    // 10%/yr for 2 years, and 10%/yr for half a year: together still 10%/yr
+    const r = combineAccountGains([
+      { gain: 2000, initialCash: 10000, deposits: 0, startingDate: yearsAgo(2) },
+      { gain: 5000, initialCash: 60000, deposits: 40000, startingDate: yearsAgo(0.5) },
+    ], NOW);
+    expect(r.totalGain).toBe(7000);
+    expect(r.annualROI).toBeCloseTo(10, 5);
+  });
+  it("has no total while an account's gain is unknown, and no yearly rate without a start date", () => {
+    const known = { gain: 100, initialCash: 1000, deposits: 0, startingDate: null };
+    expect(combineAccountGains([known, { ...known, gain: null }], NOW).totalGain).toBeNull();
+    expect(combineAccountGains([known], NOW)).toEqual({ totalGain: 100, totalGainPct: 10, annualROI: null });
   });
 });

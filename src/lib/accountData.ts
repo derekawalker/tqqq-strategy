@@ -19,6 +19,7 @@ export interface AccountBalance {
   cash: number;
   tqqqValue: number;
   moneyMarketValue: number;
+  /** Bought options minus sold ones, which cost money to close. */
   optionsValue: number;
   otherValue: number;
   availableFunds: number;

@@ -16,27 +16,17 @@ import { useApp } from "@/lib/context/AppContext";
 import type { Account } from "@/lib/context/AppContext";
 import type { AccountBalance } from "@/lib/accountData";
 import { summarizeLevels, pendingBuyCost } from "@/lib/levels";
-import { computeAccountGain } from "@/lib/accountGain";
+import { combineAccountGains, computeAccountGain } from "@/lib/accountGain";
 import type { Level } from "@/lib/levels";
 import { fmt, createMask, toDateKey } from "@/lib/format";
 import { useCardBg } from "@/lib/hooks/useCardBg";
+import { ValueBreakdown } from "@/components/ValueBreakdown";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { CARD_RADIUS, CARD_LABEL_STYLE } from "@/lib/cardStyles";
 
 const outfit = Outfit({ subsets: ["latin"] });
 
 const COLUMN_WIDTH = 260;
-
-// ── segment config (matches AccountValueCard) ─────────────────────────────
-
-const SEGMENTS = [
-  { key: "tqqqValue", label: "TQQQ", color: "#339af0" },
-  { key: "moneyMarketValue", label: "SWVXX & SGOV", color: "#51cf66" },
-  { key: "optionsValue", label: "Options", color: "#cc5de8" },
-  { key: "cash", label: "Cash", color: "#fcc419" },
-  { key: "otherValue", label: "Other", color: "#868e96" },
-] as const;
-type SegmentKey = (typeof SEGMENTS)[number]["key"];
 
 // ── data types ────────────────────────────────────────────────────────────
 
@@ -88,11 +78,6 @@ function AccountValueWidget({
 }) {
   const bg = useCardBg(color);
   const total = balance?.totalValue ?? 0;
-  const segments = SEGMENTS.map((s) => ({
-    ...s,
-    value: balance ? (balance[s.key as SegmentKey] as number) : 0,
-  }));
-
   return (
     <Paper p="md" radius={CARD_RADIUS} style={{ background: bg }}>
       <Stack gap="md">
@@ -107,64 +92,7 @@ function AccountValueWidget({
             color: "white",
           }}
         />
-        <Box
-          style={{
-            display: "flex",
-            height: 14,
-            borderRadius: 4,
-            overflow: "hidden",
-            background: "var(--mantine-color-dark-4)",
-          }}
-        >
-          {total > 0 &&
-            segments.map((s) => {
-              const pct = (s.value / total) * 100;
-              if (pct < 0.1) return null;
-              return (
-                <Box
-                  key={s.key}
-                  style={{
-                    width: `${pct}%`,
-                    height: "100%",
-                    background: s.color,
-                    flexShrink: 0,
-                  }}
-                />
-              );
-            })}
-        </Box>
-        <Stack gap={4}>
-          {segments.map((s) => {
-            const pct = total > 0 ? (s.value / total) * 100 : 0;
-            if (s.value === 0 && pct === 0) return null;
-            return (
-              <Group key={s.key} justify="space-between" wrap="nowrap">
-                <Group gap={6} wrap="nowrap">
-                  <Box
-                    style={{
-                      width: 8,
-                      height: 8,
-                      borderRadius: 2,
-                      background: s.color,
-                      flexShrink: 0,
-                    }}
-                  />
-                  <Text size="xs" c="dimmed">
-                    {s.label}
-                  </Text>
-                </Group>
-                <Group gap={6} wrap="nowrap">
-                  <Text size="xs" fw={500}>
-                    {mask(`$${fmt(s.value, 0)}`)}
-                  </Text>
-                  <Text size="xs" c="dimmed" w={36} ta="right">
-                    {fmt(pct, 1)}%
-                  </Text>
-                </Group>
-              </Group>
-            );
-          })}
-        </Stack>
+        <ValueBreakdown balance={balance} barHeight={14} mask={mask} />
         <Stack gap={4} mt="auto">
           <Box
             style={{ height: 1, background: "var(--mantine-color-dark-4)" }}
@@ -191,7 +119,7 @@ function AccountValueWidget({
           </Group>
           <Group justify="space-between">
             <Text size="xs" c="dimmed">
-              Available cash
+              Buying power
             </Text>
             <Text size="xs" fw={600} c="teal">
               {balance != null
@@ -331,12 +259,15 @@ function GainLossWidget({
   gain,
   gainPct,
   annualROI,
+  note,
   color,
   mask,
 }: {
   gain: number | null;
   gainPct: number | null;
   annualROI: number | null;
+  /** Why there's no gain to show. */
+  note?: string | null;
   color: string;
   mask: (s: string) => string;
 }) {
@@ -379,6 +310,7 @@ function GainLossWidget({
             )}
           </Text>
         )}
+        {note && <Text size="xs" c="dimmed" ta="center">{note}</Text>}
       </Stack>
     </Paper>
   );
@@ -389,12 +321,14 @@ function GainLossWidget({
 function AccountColumn({
   data,
   mask,
+  privacyMode,
   enabled,
   onToggle,
   gridColumn,
 }: {
   data: AccountData;
   mask: (s: string) => string;
+  privacyMode: boolean;
   enabled: boolean;
   onToggle: () => void;
   gridColumn: number;
@@ -414,6 +348,7 @@ function AccountColumn({
     annualROI,
   } = data;
   const color = account.color;
+  const displayName = privacyMode ? `•••${account.accountNumber.slice(-3)}` : account.accountName;
 
   return (
     <div
@@ -433,7 +368,7 @@ function AccountColumn({
           size="sm"
           style={{ whiteSpace: "nowrap", opacity: enabled ? 1 : 0.4 }}
         >
-          {account.accountName}
+          {displayName}
         </Text>
       </Group>
 
@@ -461,7 +396,7 @@ function AccountColumn({
           <MiniStatCard label="Options" value={openOptions} color={color} />
           <MiniStatCard
             label="Shares"
-            value={tqqqShares.toLocaleString()}
+            value={mask(tqqqShares.toLocaleString())}
             color={color}
           />
         </Group>
@@ -492,12 +427,10 @@ function CombinedColumn({
   gain,
   gainPct,
   annualROI,
-  avgLevel,
-  anyLevels,
+  gainNote,
   mask,
   gridColumn,
 }: {
-  accounts: AccountData[];
   balances: AccountBalance[];
   tqqqShares: number;
   openOptions: number;
@@ -507,8 +440,7 @@ function CombinedColumn({
   gain: number | null;
   gainPct: number | null;
   annualROI: number | null;
-  avgLevel: number | null;
-  anyLevels: Level[];
+  gainNote: string | null;
   mask: (s: string) => string;
   gridColumn: number;
 }) {
@@ -564,7 +496,7 @@ function CombinedColumn({
         <MiniStatCard label="Options" value={openOptions} color="gray" />
         <MiniStatCard
           label="Shares"
-          value={tqqqShares.toLocaleString()}
+          value={mask(tqqqShares.toLocaleString())}
           color="gray"
         />
       </Group>
@@ -573,10 +505,10 @@ function CombinedColumn({
         gain={gain}
         gainPct={gainPct}
         annualROI={annualROI}
+        note={gainNote}
         color="gray"
         mask={mask}
       />
-      <LevelWidget levels={anyLevels} currentLevel={avgLevel} color="gray" />
     </div>
   );
 }
@@ -699,42 +631,13 @@ function AccountsPageInner() {
     const enabled = accountData.filter(
       (d) => !disabledAccounts.has(d.account.accountNumber),
     );
-    const allHaveGain =
-      enabled.length > 0 && enabled.every((d) => d.gain != null);
-    const totalGain = allHaveGain
-      ? enabled.reduce((s, d) => s + (d.gain ?? 0), 0)
-      : null;
-    const totalBasis = enabled.reduce(
-      (s, d) => s + (d.account.settings.initialCash ?? 0) + d.deposits,
-      0,
+    const { totalGain, totalGainPct, annualROI } = combineAccountGains(
+      enabled.map((d) => ({ ...d.account.settings, gain: d.gain, deposits: d.deposits })),
+      now,
     );
-
-    const configuredLevels = enabled.filter(
-      (d) => d.currentLevel != null && d.currentLevel >= 0,
-    );
-    const avgLevel =
-      configuredLevels.length > 0
-        ? Math.round(
-            configuredLevels.reduce((s, d) => s + (d.currentLevel ?? 0), 0) /
-              configuredLevels.length,
-          )
-        : null;
-    const anyLevels = enabled.find((d) => d.levels.length > 0)?.levels ?? [];
-
-    const earliestDate = enabled.reduce<Date | null>((earliest, d) => {
-      const sd = d.account.settings.startingDate;
-      if (!sd) return earliest;
-      return earliest == null || sd < earliest ? sd : earliest;
-    }, null);
-    const gainPct =
-      totalGain != null && totalBasis > 0
-        ? (totalGain / totalBasis) * 100
-        : null;
-    const daysIn = earliestDate
-      ? Math.max(1, (now - earliestDate.getTime()) / 86400000)
-      : null;
-    const annualROI =
-      gainPct != null && daysIn != null ? (gainPct / daysIn) * 365 : null;
+    const missing = enabled
+      .filter((d) => d.gain === null)
+      .map((d) => (privacyMode ? `•••${d.account.accountNumber.slice(-3)}` : d.account.accountName));
 
     return {
       tqqqShares: enabled.reduce((s, d) => s + d.tqqqShares, 0),
@@ -743,12 +646,14 @@ function AccountsPageInner() {
       pendingBuyCost: enabled.reduce((s, d) => s + (d.pendingBuyCost ?? 0), 0),
       cspCollateral: enabled.reduce((s, d) => s + (d.cspCollateral ?? 0), 0),
       gain: totalGain,
-      gainPct,
+      gainPct: totalGainPct,
       annualROI,
-      avgLevel,
-      anyLevels,
+      gainNote:
+        missing.length > 0
+          ? `Needs initial cash and a balance for ${missing.join(", ")}`
+          : null,
     };
-  }, [accountData, disabledAccounts, now]);
+  }, [accountData, disabledAccounts, now, privacyMode]);
 
   if (snapshotLoading) {
     return (
@@ -798,13 +703,13 @@ function AccountsPageInner() {
               key={data.account.accountNumber}
               data={data}
               mask={mask}
+              privacyMode={privacyMode}
               enabled={!disabledAccounts.has(data.account.accountNumber)}
               onToggle={() => toggleAccount(data.account.accountNumber)}
               gridColumn={i + 1}
             />
           ))}
           <CombinedColumn
-            accounts={accountData}
             balances={combinedBalances}
             tqqqShares={combined.tqqqShares}
             openOptions={combined.openOptions}
@@ -814,8 +719,7 @@ function AccountsPageInner() {
             gain={combined.gain}
             gainPct={combined.gainPct}
             annualROI={combined.annualROI}
-            avgLevel={combined.avgLevel}
-            anyLevels={combined.anyLevels}
+            gainNote={combined.gainNote}
             mask={mask}
             gridColumn={accountData.length + 1}
           />

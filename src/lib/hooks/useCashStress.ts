@@ -1,12 +1,15 @@
 import { useMemo } from "react";
 import { useApp } from "@/lib/context/AppContext";
 import { useLevels } from "@/lib/hooks/useLevels";
-import { computeCashStress, worstShortfall, type CashStressPoint } from "@/lib/cashStress";
+import { cashRunsOutAt, computeCashStress, worstShortfall, type CashStressPoint } from "@/lib/cashStress";
 
 export interface CashStressSummary {
   points: CashStressPoint[];
   worst: CashStressPoint | null;
+  /** Cash plus money market funds. */
   cashAvailable: number;
+  /** Price at which that cash is used up, or null if it covers the whole ladder. */
+  runsOutAt: number | null;
   currentPrice: number;
 }
 
@@ -27,18 +30,23 @@ export function useCashStress(): CashStressSummary | null {
       .filter((p) => p.putCall === "PUT" && p.shortQty > 0 && p.underlyingSymbol === "TQQQ")
       .map((p) => ({ strike: p.strike, shortQty: p.shortQty }));
 
-    const points = computeCashStress({
+    // Not the broker's buying power: that may include margin, and may already have put collateral
+    // taken out, which would count the puts twice.
+    const cashAvailable = balance.cash + balance.moneyMarketValue;
+    const scenario = {
       levels: levelsSummary.levels,
       ownedLevelIndices,
       shortPuts,
       currentPrice: quote.price,
-      cashAvailable: balance.cashAvailableForTrading,
-    });
+      cashAvailable,
+    };
+    const points = computeCashStress(scenario);
 
     return {
       points,
       worst: worstShortfall(points),
-      cashAvailable: balance.cashAvailableForTrading,
+      cashAvailable,
+      runsOutAt: cashRunsOutAt(scenario),
       currentPrice: quote.price,
     };
   }, [levelsSummary, balance, optionPositions, quote.price]);

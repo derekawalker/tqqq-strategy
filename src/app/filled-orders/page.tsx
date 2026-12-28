@@ -30,7 +30,7 @@ import { levelOfFill } from "@/lib/levels";
 import { useCardBg } from "@/lib/hooks/useCardBg";
 import { CARD_RADIUS } from "@/lib/cardStyles";
 import type { FilledOrder } from "@/lib/schwab/parse";
-import { fmt, fmtTime, toDateKey, fmtDateKey } from "@/lib/format";
+import { createMask, fmt, fmtTime, toDateKey, fmtDateKey } from "@/lib/format";
 
 
 interface ChartPoint {
@@ -83,7 +83,7 @@ function CustomDot(props: any) {
   );
 }
 
-function DayChart({ dayOrders, color }: { dayOrders: FilledOrder[]; color: string }) {
+function DayChart({ dayOrders, color, mask }: { dayOrders: FilledOrder[]; color: string; mask: (s: string) => string }) {
   const theme = useMantineTheme();
   const lineColor = theme.colors[color]?.[6] ?? theme.colors.blue[6];
   const gridColor = "var(--mantine-color-dark-4)";
@@ -123,14 +123,14 @@ function DayChart({ dayOrders, color }: { dayOrders: FilledOrder[]; color: strin
         />
         <YAxis
           domain={["auto", "auto"]}
-          tickFormatter={(v) => `$${v.toFixed(2)}`}
+          tickFormatter={(v) => mask(`$${v.toFixed(2)}`)}
           tick={{ fontSize: 11, fill: "var(--mantine-color-dimmed)" }}
           axisLine={false}
           tickLine={false}
           width={60}
         />
         <Tooltip
-          formatter={(value) => [`$${fmt(Number(value))}`, "Price"]}
+          formatter={(value) => [mask(`$${fmt(Number(value))}`), "Price"]}
           labelFormatter={(ms) => new Date(Number(ms)).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit" })}
           contentStyle={{
             background: "var(--mantine-color-dark-7)",
@@ -153,7 +153,8 @@ function DayChart({ dayOrders, color }: { dayOrders: FilledOrder[]; color: strin
 }
 
 export default function FilledOrdersPage() {
-  const { filledOrders, activeAccount, snapshotLoading: loading } = useApp();
+  const { filledOrders, activeAccount, privacyMode, snapshotLoading: loading } = useApp();
+  const mask = createMask(privacyMode);
   const levels = useLevels()?.levels;
   const resetDate = activeAccount?.settings.levelResetDate ?? null;
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
@@ -202,7 +203,7 @@ export default function FilledOrdersPage() {
         <Skeleton height={160} radius={CARD_RADIUS} />
       ) : (
         <Paper radius={CARD_RADIUS} style={{ background: bg, overflow: "hidden", padding: "var(--mantine-spacing-md) var(--mantine-spacing-xl) var(--mantine-spacing-xs) 4px" }}>
-          <DayChart dayOrders={dayOrders} color={color} />
+          <DayChart dayOrders={dayOrders} color={color} mask={mask} />
         </Paper>
       )}
 
@@ -251,10 +252,10 @@ export default function FilledOrdersPage() {
                     {order.side}
                   </Badge>
                 </Table.Td>
-                <Table.Td ta="right">{order.shares}</Table.Td>
+                <Table.Td ta="right">{mask(fmt(order.shares, 0))}</Table.Td>
                 <Table.Td ta="right" c="dimmed">{(levels && levelOfFill(levels, resetDate, order)) ?? "—"}</Table.Td>
-                <Table.Td ta="right">${fmt(order.fillPrice)}</Table.Td>
-                <Table.Td ta="right" className="hide-mobile">${fmt(order.total)}</Table.Td>
+                <Table.Td ta="right">{mask(`$${fmt(order.fillPrice)}`)}</Table.Td>
+                <Table.Td ta="right" className="hide-mobile">{mask(`$${fmt(order.total)}`)}</Table.Td>
               </Table.Tr>
             ))}
           </Table.Tbody>

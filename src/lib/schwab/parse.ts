@@ -50,8 +50,13 @@ export interface WorkingOrder {
   status: string;
 }
 
+/** Contracts closed without a trade: expired, assigned or exercised. */
 export interface ExpiredOptionOrder {
   activityId: number;
+  /** Which kind of position closed, when the broker says. */
+  side?: "sold" | "bought";
+  /** Set when the contract turned into shares instead of expiring. */
+  how?: "assigned" | "exercised";
   accountNumber: string;
   symbol: string;
   contracts: number;

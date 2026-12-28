@@ -6,7 +6,7 @@ import { IconInfoCircle } from "@tabler/icons-react";
 import { Outfit } from "next/font/google";
 import { useRouter } from "next/navigation";
 import { useApp } from "@/lib/context/AppContext";
-import { createMask } from "@/lib/format";
+import { createMask, fmtMoney } from "@/lib/format";
 import { useAccountColor } from "@/lib/hooks/useAccountColor";
 import { useCardBg } from "@/lib/hooks/useCardBg";
 import { CARD_RADIUS, CARD_LABEL_STYLE } from "@/lib/cardStyles";
@@ -15,11 +15,6 @@ import { computeAccountGain } from "@/lib/accountGain";
 import { AnimatedNumber } from "@/components/AnimatedNumber";
 
 const outfit = Outfit({ subsets: ["latin"] });
-
-function fmtMoney(n: number) {
-  const prefix = n < 0 ? "-$" : "$";
-  return `${prefix}${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
-}
 
 export function GainLossCard() {
   const { activeAccount, privacyMode, snapshotLoading, transactions } = useApp();
@@ -59,7 +54,7 @@ export function GainLossCard() {
         ) : (
           <Text component="div">
             <AnimatedNumber
-              value={totalGain == null ? "—" : mask(fmtMoney(totalGain))}
+              value={totalGain == null ? "—" : mask(fmtMoney(totalGain, false, 0))}
               className={outfit.className}
               style={{ fontSize: "2.75rem", fontWeight: 700, lineHeight: 1, color: gainColor }}
             />
