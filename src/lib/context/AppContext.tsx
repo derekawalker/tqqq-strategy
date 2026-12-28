@@ -24,7 +24,6 @@ import {
   type BalanceSnapshot,
 } from "@/lib/balanceHistory";
 import { toDateKey } from "@/lib/format";
-import type { HedgeSettings } from "@/lib/hedgeSettings";
 export type {
   FilledOrder,
   FilledOptionOrder,
@@ -47,11 +46,6 @@ export interface AccountSettings {
   orderBuffer: number | null;
   putSafetyLevels: number | null;
   levelResetDate: Date | null;
-  /**
-   * Hedge page configuration, stored as one blob. Always read it through
-   * mergeHedgeSettings() so a blob saved before a knob existed still works.
-   */
-  hedgeSettings: HedgeSettings | null;
 }
 
 export interface Account {
@@ -73,7 +67,6 @@ const DEFAULT_SETTINGS: AccountSettings = {
   orderBuffer: 5,
   putSafetyLevels: 15,
   levelResetDate: null,
-  hedgeSettings: null,
 };
 
 export interface Quote {

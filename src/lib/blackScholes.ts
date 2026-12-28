@@ -103,7 +103,8 @@ export function bsCallGreeks(
 }
 
 /**
- * Black-Scholes put price plus the greeks the hedge logic needs.
+ * Black-Scholes put price plus the greeks used to estimate
+ * cash-secured-put income.
  * Same params as {@link bsPut}. At/after expiry returns intrinsic with
  * delta of −1 (ITM) or 0 (OTM) and zero theta/vega.
  */

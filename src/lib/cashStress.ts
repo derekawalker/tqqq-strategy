@@ -36,7 +36,7 @@ export interface CashStressPoint {
  *
  * @param levels           full ladder (from computeLevels)
  * @param ownedLevelIndices indices of levels currently held (bought, not yet sold)
- * @param shortPuts        open short TQQQ puts (exclude long hedge puts — those
+ * @param shortPuts        open short TQQQ puts (exclude long puts — those
  *                          are QQQ and don't create assignment cash demand)
  * @param currentPrice     current TQQQ price
  * @param cashAvailable    cash on hand (e.g. cashAvailableForTrading)

@@ -3,20 +3,16 @@
  *
  * Both brokers return every option in the account, and the parsers throw away
  * anything outside this list — so a contract that fails here is invisible to
- * the whole app, not merely to one page. That made the hedge's VIX sleeve
- * unbuildable: its fills and positions were dropped before any page saw them.
+ * the whole app, not merely to one page.
  *
- * The ladder trades TQQQ. The hedge buys TQQQ and QQQ puts, and VIX calls.
- * VIX lists under several roots — VIX, VIXW for weeklies, and $VIX at some
- * brokers — so it matches on prefix rather than an exact name.
+ * The ladder trades TQQQ; QQQ and VIX options are kept so past and open trades
+ * in them still show up in filled orders. VIX lists under several roots — VIX,
+ * VIXW for weeklies, and $VIX at some brokers — so it matches on prefix rather
+ * than an exact name.
  */
 export function isTrackedOptionUnderlying(symbol: string | null | undefined): boolean {
-  return isVixUnderlying(symbol) || ["TQQQ", "QQQ"].includes(root(symbol));
-}
-
-/** VIX under any of its roots — VIX, VIXW weeklies, $VIX at some brokers. */
-export function isVixUnderlying(symbol: string | null | undefined): boolean {
-  return root(symbol).startsWith("VIX");
+  const r = root(symbol);
+  return r === "TQQQ" || r === "QQQ" || r.startsWith("VIX");
 }
 
 function root(symbol: string | null | undefined): string {

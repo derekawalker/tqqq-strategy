@@ -1456,7 +1456,7 @@ function OptionsPageInner() {
   };
 
   // This page is the TQQQ cash-secured-put ladder, so it takes TQQQ puts by
-  // name — the hedge's QQQ and VIX legs live on the Hedge page.
+  // name — QQQ and VIX positions aren't part of the ladder.
   const puts = useMemo(
     () => optionPositions.filter((p) => p.putCall === "PUT" && p.underlyingSymbol === "TQQQ"),
     [optionPositions],

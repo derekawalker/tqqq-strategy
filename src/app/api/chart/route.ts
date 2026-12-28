@@ -11,22 +11,18 @@ export interface Candle {
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const range = searchParams.get("range") ?? "1w";
-  // Defaults to TQQQ so every existing caller is unaffected; the Hedge page
-  // asks for ^VIX alongside it.
-  const symbol = searchParams.get("symbol") ?? "TQQQ";
   const days = range === "1d" ? 1 : range === "1w" ? 7 : 30;
   const interval = range === "1d" ? "5m" : range === "1w" ? "30m" : "1d";
 
-  // Several cards mount their own chart at once (dashboard minis, the chart and
-  // hedge pages), each previously its own Yahoo round trip. Cache per
-  // symbol+range, scaled to the bar size so a 5m chart still moves.
-  const cacheKey = `chart:${symbol}:${range}`;
+  // Several cards mount their own chart at once (dashboard minis, the chart
+  // page), each its own Yahoo round trip. Cache per range, scaled to the bar size so a 5m chart still moves.
+  const cacheKey = `chart:${range}`;
   const ttlMs = interval === "5m" ? 60_000 : interval === "30m" ? 5 * 60_000 : 30 * 60_000;
   const cached = getCached<Candle[]>(cacheKey, ttlMs);
   if (cached) return Response.json(cached);
 
   try {
-    const result = await yf.chart(symbol, {
+    const result = await yf.chart("TQQQ", {
       period1: new Date(Date.now() - days * 24 * 60 * 60 * 1000),
       interval,
     });

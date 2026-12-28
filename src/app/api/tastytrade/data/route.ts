@@ -199,8 +199,6 @@ async function fetchAccountData(accountNumber: string) {
   const positionsRaw: any[] = positionsRes.ok ? (await positionsRes.json()).data?.items ?? [] : [];
   const balanceData = balanceRes.ok ? (await balanceRes.json()).data : null;
 
-  // Earliest open per symbol, in both directions: the hedge collar's long put and
-  // long call fence are bought to open, and their open date is what groups them into a collar.
   const openedAtMap = optionOpenDates(filledOptions);
 
   const working: WorkingOrder[] = workingRaw

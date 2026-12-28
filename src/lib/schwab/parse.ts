@@ -16,7 +16,7 @@ export interface FilledOrder {
 export interface OptionPosition {
   accountNumber: string;
   symbol: string;
-  underlyingSymbol: string; // "TQQQ" (ladder) or "QQQ" (hedge)
+  underlyingSymbol: string; // "TQQQ" (ladder), "QQQ" or "VIX"
   putCall: "CALL" | "PUT";
   strike: number;
   expiry: string;         // "YYYY-MM-DD"
@@ -31,7 +31,7 @@ export interface FilledOptionOrder {
   orderId: number;
   accountNumber: string;
   instruction: "SELL_TO_OPEN" | "BUY_TO_CLOSE" | "BUY_TO_OPEN" | "SELL_TO_CLOSE";
-  underlyingSymbol: string; // "TQQQ" (ladder) or "QQQ" (hedge)
+  underlyingSymbol: string; // "TQQQ" (ladder), "QQQ" or "VIX"
   symbol: string;
   contracts: number;
   fillPrice: number;  // per share (×100 for total per contract)

@@ -7,7 +7,6 @@ import {
   IconList,
   IconRadar,
   IconChecklist,
-  IconShield,
 } from "@tabler/icons-react";
 import { CARD_RADIUS, CARD_LABEL_STYLE } from "@/lib/cardStyles";
 import { useCardBg } from "@/lib/hooks/useCardBg";
@@ -18,7 +17,6 @@ const SOURCE_ICONS: Record<QueueSource, React.ReactNode> = {
   options: <IconChartCandle size={14} />,
   ladder: <IconList size={14} />,
   regime: <IconRadar size={14} />,
-  hedge: <IconShield size={14} />,
 };
 
 function awayLabel(daysAway: number): string {
@@ -61,9 +59,9 @@ function ActionRow({ action, index }: { action: QueueAction; index: number }) {
 }
 
 /**
- * Unified daily action queue: hedge rolls/monetize/buys, short-option exit
- * signals, near-spot ladder buys/sells, and regime advisories in one ordered
- * checklist, so the day starts with a single glance instead of four pages.
+ * Unified daily action queue: short-option exit signals, near-spot ladder
+ * buys/sells, and regime advisories in one ordered checklist, so the day starts
+ * with a single glance instead of several pages.
  */
 export function ActionQueueCard() {
   const bg = useCardBg("dark");

@@ -191,8 +191,8 @@ export function regimeAction(regime: Regime): string {
   // (lib/throttle.ts); this is context for hedging and option selling.
   if (regime === "Risk-On") return "Calmer conditions expected. Run the ladder normally.";
   if (regime === "Neutral")
-    return "Volatility likely to pick up. Keep the ladder running; check that hedges are current.";
-  return "High volatility expected — expect wide swings. Keep the ladder running unless the fragility banner says pause, and make sure hedges are in place.";
+    return "Volatility likely to pick up. Keep the ladder running.";
+  return "High volatility expected — expect wide swings. Keep the ladder running unless the fragility banner says pause.";
 }
 
 /**

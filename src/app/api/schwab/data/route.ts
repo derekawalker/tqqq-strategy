@@ -181,9 +181,6 @@ async function fetchAccountData(accountNumber: string, hash: string, from365: st
   const tqqqShares: number = tqqqPosition?.longQuantity ?? 0;
   const tqqqAvgPrice: number = tqqqPosition?.averagePrice ?? 0;
 
-  // Earliest open per symbol, in both directions: the hedge collar's long put
-  // and long call fence are bought to open, and their open date is what groups
-  // them into a collar.
   const optionOpenDatesBySymbol = optionOpenDates(filledOptions);
 
   const options: OptionPosition[] = parseOptionPositions(positions, accountNumber, optionOpenDatesBySymbol);

@@ -18,7 +18,6 @@ function makeAccount(overrides: Partial<Account["settings"]> = {}): Account {
       orderBuffer: 5,
       putSafetyLevels: 15,
       levelResetDate: null,
-      hedgeSettings: null,
       ...overrides,
     },
   };

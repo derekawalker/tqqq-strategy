@@ -1,7 +1,7 @@
 name: Push notification check
 
 # Vercel's Hobby-plan cron is capped at 1 run/day, which can't catch an
-# intraday hedge spike-and-reverse. GitHub Actions' scheduler is free and
+# intraday spike-and-reverse. GitHub Actions' scheduler is free and
 # supports 5-minute granularity, so it does the frequent polling here; the
 # Vercel cron in vercel.json stays as a once-daily fallback in case this
 # workflow ever gets disabled (GitHub auto-disables scheduled workflows after

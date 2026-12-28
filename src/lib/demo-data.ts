@@ -48,7 +48,6 @@ export const DEMO_ACCOUNT_CONFIG: Account[] = [
       orderBuffer: 5,
       putSafetyLevels: 8,
       levelResetDate: null,
-      hedgeSettings: null,
     },
   },
   {
@@ -66,7 +65,6 @@ export const DEMO_ACCOUNT_CONFIG: Account[] = [
       orderBuffer: 5,
       putSafetyLevels: 8,
       levelResetDate: null,
-      hedgeSettings: null,
     },
   },
   {
@@ -84,7 +82,6 @@ export const DEMO_ACCOUNT_CONFIG: Account[] = [
       orderBuffer: 5,
       putSafetyLevels: 8,
       levelResetDate: null,
-      hedgeSettings: null,
     },
   },
 ];

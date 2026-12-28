@@ -84,7 +84,7 @@ describe("itmNearExpiry", () => {
       [
         opt({ strike: 45 }), // OTM put
         opt({ expiry: "2026-12-18" }), // > 5 DTE
-        opt({ shortQty: 0, longQty: 1 }), // long hedge
+        opt({ shortQty: 0, longQty: 1 }), // bought, not sold
         opt({ underlyingSymbol: "QQQ" }),
       ],
       48,

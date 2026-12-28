@@ -6,7 +6,7 @@ describe("isTrackedOptionUnderlying", () => {
     expect(isTrackedOptionUnderlying("TQQQ")).toBe(true);
   });
 
-  it("takes QQQ, where the older hedge lived", () => {
+  it("takes QQQ", () => {
     expect(isTrackedOptionUnderlying("QQQ")).toBe(true);
   });
 

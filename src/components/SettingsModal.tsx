@@ -49,7 +49,6 @@ const EMPTY_SETTINGS: AccountSettings = {
   orderBuffer: null,
   putSafetyLevels: null,
   levelResetDate: null,
-  hedgeSettings: null,
 };
 
 export default function SettingsModal({ opened, onClose }: SettingsModalProps) {

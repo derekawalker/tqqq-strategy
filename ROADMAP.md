@@ -7,11 +7,7 @@ it matters. Items are ordered by impact. Check off / delete sections as they lan
 Context for whoever picks this up: the app runs an 88-level TQQQ buy-the-dip
 ladder (`src/lib/levels.ts` — buy every 1% down from anchor, sell each lot
 +`sellPercentage`%, geometric lot sizing via `reductionFactor`), sells
-cash-secured puts at ladder buy-levels (`src/app/options/page.tsx`), and carries
-a budgeted two-layer hedge on the Hedge page (`src/lib/putProgram.ts` — TQQQ
-puts sized by a % -of-account budget with delta-selected strikes; and
-`src/lib/vixLayer.ts` — a smaller VIX call sleeve with an entry gate). Hedge
-configuration persists per account via `src/lib/hedgeSettings.ts`.
+cash-secured puts at ladder buy-levels (`src/app/options/page.tsx`).
 Black-Scholes pricing + greeks live in `src/lib/blackScholes.ts`; the shared
 IV surface (`IV_SCALE`, `ivFor`, `DIV_YIELD`) in `src/lib/volModel.ts`. Regime
 model in `src/lib/sentiment.ts`. Backtest engine in `src/lib/ladderSim.ts`.
@@ -23,6 +19,10 @@ model in `src/lib/sentiment.ts`. Backtest engine in `src/lib/ladderSim.ts`.
 > unworkable, because the ladder sells lot-by-lot and leaves any block-level
 > short call uncovered before it goes in the money. Items below that reference
 > those modules are annotated where they no longer apply.
+
+> **Removed December 2026.** The Hedge page and everything behind it (TQQQ put
+> program, VIX call sleeve, budget tracker, episode stress table, hedge items in
+> the action queue) — no longer used. Items 3 and 7 went with it.
 
 ---
 
@@ -73,7 +73,7 @@ index IV; apply the same linear skew `ivFor`):
   (default 15–20%) at an acceptable delta.
 
 **Build, part B — IV rank as the timing signal.** Compute ^VXN's percentile
-over trailing 252 sessions (VXN history already flows through the hedge/quote
+over trailing 252 sessions (VXN history already flows through the quote
 plumbing; extend the API route if only spot VXN is fetched today). Drive the
 banner with it:
 
@@ -84,36 +84,13 @@ banner with it:
 Keep the trendline only as the put-vs-call *tilt*; IV rank decides *how much*.
 This is the single highest-leverage change for option income.
 
-## 3. Crash stress-test table — *partly landed*
-
-The Hedge page now carries an episode table (`EPISODES` in
-`src/lib/vixLayer.ts`) pricing today's plan against the real drawdown and real
-peak VIX of Feb 2018, Aug 2024, Apr 2025, Mar 2020 and the 2022 bear, with the
-puts marked at each episode's vol rather than at expiry intrinsic — which is the
-point the original item made: the payoff is mostly **vega**, and intrinsic-only
-figures understate it badly (0% offset vs 20–42% in testing).
-
-**Still missing**, and worth building:
-
-1. **Short-option book damage** — the TQQQ CSPs get crushed in the same move.
-   Not in the table yet, and they should be.
-2. **Ladder cash demand** at the shocked price (reuse item 1's `cashNeeded`).
-3. **Net portfolio drawdown** — one headline number per scenario, combining all
-   three legs.
-
-Inputs exist: positions in AppContext, greeks in `blackScholes.ts`, skew/IV
-scaling in `volModel.ts`.
-
 ## 4. Unified daily action queue (dashboard)
 
-**Problem.** Actions are scattered: the Hedge page states this week's buy/sell
-for each layer, the Options page has per-position advice, alerts live in
+**Problem.** Actions are scattered: the Options page has per-position advice, alerts live in
 `PageAlertBanner`. Daily use requires visiting 4+ pages.
 
 **Build.** One ordered checklist at the top of the dashboard aggregating:
 
-- Hedge actions — `planProgram()` and `planVixLayer()` already return a
-  `{ action, actionContracts }` pair each; surface both.
 - Option-position management flags (see item 5's rules).
 - Pending/near ladder buys and sells (working orders + levels near spot).
 - Regime changes from sentiment.ts ("dropped to Neutral — review sizing").
@@ -147,18 +124,8 @@ a non-Risk-On regime).
 **Outcome.** Backtested 2013–2026 (daily TQQQ, previous-day signals): gating
 ladder buys on the regime cost 35–68pp of total return for a modest drawdown
 cut; the fragility throttle cost ~4–18pp. The regime no longer gives ladder-buy
-instructions — `regimeAction()` is a volatility outlook (hedge/option context),
+instructions — `regimeAction()` is a volatility outlook (option context),
 and the app-wide fragility banner is the single buy-timing signal.
-
-## 7. Hedge net-carry display
-
-**Problem.** Tail hedges get abandoned after 18 quiet months because the cost
-is visible and the offset isn't. The hedge budget spend is already tracked.
-
-**Build.** One card: "Option income YTD $X − hedge spend YTD $Y = net carry
-$Z". Income from filled-orders option premiums; spend from the existing hedge
-budget tracking. When net is positive, the psychological pressure to skip
-hedge buys disappears.
 
 ## 8. Smaller items
 
@@ -166,9 +133,8 @@ hedge buys disappears.
   NVDA-class earnings). A small static list of dates + a banner ("FOMC in 2
   days — elevated premium; don't be short gamma into the print"). Prevents
   opening 5-DTE positions across a Fed decision.
-- ~~**Push notifications**~~ — done. `/api/push/check` computes hedge
-  monetize (|Δ| ≥ 0.45), roll-due (21 DTE), ITM-near-expiry, and ^VXN band
-  crossings, and sends Web Push via `src/lib/webpush.ts`. Polled every 15min
+- ~~**Push notifications**~~ — done. `/api/push/check` computes
+  ITM-near-expiry and ^VXN band crossings, and sends Web Push via `src/lib/webpush.ts`. Polled every 15min
   around the clock (TQQQ/QQQ trade the extended 24x5 session) by a free
   GitHub Actions schedule
   (`.github/workflows/push-check.yml`), with the `vercel.json` Vercel cron
@@ -194,11 +160,11 @@ hedge buys disappears.
 
 ## Guidance for implementation sessions
 
-- Strategy-math items (3, and the put-spread/beta assumptions anywhere) need
+- Strategy-math items need
   careful quantitative review — a plausible-looking formula error here costs
   real money. Prefer a stronger model and add unit tests against hand-checked
   numbers.
-- Items 1, 2A, 4, 5, 7 are well-specified engineering; the formulas above are
+- Items 1, 2A, 4, 5 are well-specified engineering; the formulas above are
   the spec.
 - Tests: Vitest, `npm test`, `*.test.ts` alongside source. Pure-math additions
   (stress repricing, yield calcs) should get tests like levels.test.ts.

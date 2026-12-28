@@ -14,7 +14,7 @@ function urlBase64ToUint8Array(base64Url: string): Uint8Array {
 type Status = "unsupported" | "checking" | "off" | "on";
 
 /**
- * Device-level Web Push opt-in for hedge monetize/roll, ITM-near-expiry, and
+ * Device-level Web Push opt-in for ITM-near-expiry and
  * ^VXN-band alerts (checked server-side by a Vercel cron hitting
  * /api/push/check). Lives in the settings modal since it's a per-device
  * toggle, not an account setting.
@@ -115,7 +115,7 @@ export default function PushNotificationSettings() {
         </Badge>
       </Group>
       <Text size="xs" c="dimmed" mb="xs">
-        Hedge monetize/roll alerts, ITM-near-expiry, and ^VXN threshold crossings.
+        In-the-money short options near expiry, and ^VXN threshold crossings.
       </Text>
       <Button
         size="xs"
