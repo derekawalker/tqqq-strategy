@@ -113,12 +113,6 @@ function buildResetTosText(
   ].join("\n");
 }
 
-interface PlaceOrderModal {
-  side: "BUY" | "SELL";
-  shares: number;
-  price: number;
-}
-
 export default function WorkingOrdersPage() {
   const {
     workingOrders,
@@ -134,13 +128,7 @@ export default function WorkingOrdersPage() {
   const accountColor = useAccountColor();
   const isMobile = useMediaQuery("(max-width: 768px)");
   const [tosModal, setTosModal] = useState<{ text: string } | null>(null);
-  const [placeOrderModal, setPlaceOrderModal] =
-    useState<PlaceOrderModal | null>(null);
   const [orderLoading, setOrderLoading] = useState(false);
-  const [orderResult, setOrderResult] = useState<{
-    ok: boolean;
-    message: string;
-  } | null>(null);
   const isTastytrade = activeAccount?.broker === "tastytrade";
 
   interface QueuedPlaceOrder {
@@ -178,23 +166,6 @@ export default function WorkingOrdersPage() {
     if (!cancelConfirm) return;
     setQueuedCancelOrders((prev) => [...prev, cancelConfirm]);
     setCancelConfirm(null);
-  };
-
-  const openPlaceOrder = (
-    side: "BUY" | "SELL",
-    shares: number,
-    price: number,
-  ) => setPlaceOrderModal({ side, shares, price });
-
-  const closePlaceOrder = () => {
-    setPlaceOrderModal(null);
-    setOrderResult(null);
-  };
-
-  const addToQueue = () => {
-    if (!placeOrderModal) return;
-    setQueuedPlaceOrders((prev) => [...prev, placeOrderModal]);
-    closePlaceOrder();
   };
 
   const directQueueOrder = (side: "BUY" | "SELL", shares: number, price: number) => {
@@ -580,48 +551,6 @@ export default function WorkingOrdersPage() {
         </Stack>
       </Modal>
 
-      <Modal
-        opened={placeOrderModal !== null}
-        onClose={closePlaceOrder}
-        title={<Text fw={700}>Queue Order</Text>}
-      >
-        <Stack gap="md">
-          {placeOrderModal && (
-            <Text size="sm">
-              <Text
-                span
-                fw={700}
-                c={placeOrderModal.side === "BUY" ? "teal" : "red"}
-              >
-                {placeOrderModal.side}
-              </Text>{" "}
-              {fmt(placeOrderModal.shares, 0)} TQQQ @ $
-              {fmt(placeOrderModal.price)} GTC Ext Overnight limit
-            </Text>
-          )}
-          {(queuedPlaceOrders.length > 0 || queuedCancelOrders.length > 0) && (
-            <Alert color="blue" variant="light">
-              Queue: {queuedCancelOrders.length} to cancel, {queuedPlaceOrders.length} to place
-            </Alert>
-          )}
-          <Group justify="flex-end">
-            <Button
-              variant="subtle"
-              color="gray"
-              onClick={closePlaceOrder}
-            >
-              Cancel
-            </Button>
-            <Button
-              color={placeOrderModal?.side === "BUY" ? "teal" : "red"}
-              onClick={addToQueue}
-            >
-              Add to Queue
-            </Button>
-          </Group>
-        </Stack>
-      </Modal>
-
       <Stack gap="md">
         <Group justify="space-between" wrap="nowrap" align="flex-end">
           <Group gap="xs" align="center">
@@ -684,15 +613,12 @@ export default function WorkingOrdersPage() {
                   .filter((i) => i >= 0);
                 const maxOrderIdx =
                   activeIndices.length > 0 ? Math.max(...activeIndices) : -1;
-                const minActiveIdx =
-                  activeIndices.length > 0 ? Math.min(...activeIndices) : -1;
                 const topPlusIdx =
                   levelsSummary && maxOrderIdx >= 0
                     ? maxOrderIdx + 1
                     : isTastytrade && levelsSummary
                       ? levelsSummary.currentLevel + bufferSize + 1
                       : -1;
-                const bottomPlusIdx = minActiveIdx > 0 ? minActiveIdx - 1 : -1;
                 const topPlusInRows = rows.some(
                   (r) => r.levelIndex === topPlusIdx,
                 );
@@ -740,22 +666,23 @@ export default function WorkingOrdersPage() {
                                 }}
                                 onClick={() => {
                                   if (topLevel.buyPrice == null) return;
-                                  isTastytrade
-                                    ? directQueueOrder(
+                                  if (isTastytrade) {
+                                    directQueueOrder(
+                                      "BUY",
+                                      topLevel.shares,
+                                      topLevel.buyPrice!,
+                                    );
+                                  } else if (topLevel.sellPrice != null) {
+                                    setTosModal({
+                                      text: buildTosText(
                                         "BUY",
                                         topLevel.shares,
                                         topLevel.buyPrice!,
-                                      )
-                                    : topLevel.sellPrice != null &&
-                                      setTosModal({
-                                        text: buildTosText(
-                                          "BUY",
-                                          topLevel.shares,
-                                          topLevel.buyPrice!,
-                                          topLevel.sellPrice!,
-                                          4,
-                                        ),
-                                      });
+                                        topLevel.sellPrice!,
+                                        4,
+                                      ),
+                                    });
+                                  }
                                 }}
                               >
                                 +
@@ -818,8 +745,6 @@ export default function WorkingOrdersPage() {
                       })()}
                     {rows.map((row) => {
                       const hasOrders = row.buys > 0 || row.sells > 0;
-                      const isBottomPlus = row.levelIndex === bottomPlusIdx;
-                      const isTopPlus = row.levelIndex === topPlusIdx;
                       const cost =
                         row.buyPrice != null ? row.shares * row.buyPrice : null;
                       const currentLevel = levelsSummary?.currentLevel ?? -1;
@@ -1065,22 +990,23 @@ export default function WorkingOrdersPage() {
                                         leftSection={isQueued ? <IconClock size={12} /> : undefined}
                                         onClick={() => {
                                           if (row.buyPrice == null || isQueued) return;
-                                          isTastytrade
-                                            ? directQueueOrder(
+                                          if (isTastytrade) {
+                                            directQueueOrder(
+                                              "BUY",
+                                              row.shares,
+                                              row.buyPrice,
+                                            );
+                                          } else if (row.sellPrice != null) {
+                                            setTosModal({
+                                              text: buildTosText(
                                                 "BUY",
                                                 row.shares,
                                                 row.buyPrice,
-                                              )
-                                            : row.sellPrice != null &&
-                                              setTosModal({
-                                                text: buildTosText(
-                                                  "BUY",
-                                                  row.shares,
-                                                  row.buyPrice,
-                                                  row.sellPrice,
-                                                  4,
-                                                ),
-                                              });
+                                                row.sellPrice,
+                                                4,
+                                              ),
+                                            });
+                                          }
                                         }}
                                       >
                                         {isQueued ? "" : "+"}
@@ -1194,22 +1120,23 @@ export default function WorkingOrdersPage() {
                                         leftSection={isQueued ? <IconClock size={12} /> : undefined}
                                         onClick={() => {
                                           if (row.sellPrice == null || isQueued) return;
-                                          isTastytrade
-                                            ? directQueueOrder(
+                                          if (isTastytrade) {
+                                            directQueueOrder(
+                                              "SELL",
+                                              row.shares,
+                                              row.sellPrice,
+                                            );
+                                          } else if (row.buyPrice != null) {
+                                            setTosModal({
+                                              text: buildTosText(
                                                 "SELL",
                                                 row.shares,
+                                                row.buyPrice,
                                                 row.sellPrice,
-                                              )
-                                            : row.buyPrice != null &&
-                                              setTosModal({
-                                                text: buildTosText(
-                                                  "SELL",
-                                                  row.shares,
-                                                  row.buyPrice,
-                                                  row.sellPrice,
-                                                  4,
-                                                ),
-                                              });
+                                                4,
+                                              ),
+                                            });
+                                          }
                                         }}
                                       >
                                         {isQueued ? "" : "+"}
@@ -1306,20 +1233,22 @@ export default function WorkingOrdersPage() {
                                   leftSection={isQueued ? <IconClock size={12} /> : undefined}
                                   onClick={() => {
                                     if (isQueued) return;
-                                    isTastytrade
-                                      ? directQueueOrder(
-                                          "BUY",
+                                    if (isTastytrade) {
+                                      directQueueOrder(
+                                        "BUY",
+                                        nextGridLevel0.shares,
+                                        nextGridLevel0.buyPrice,
+                                      );
+                                    } else {
+                                      setTosModal({
+                                        text: buildResetTosText(
+                                          level0.shares,
+                                          level0.sellPrice,
                                           nextGridLevel0.shares,
                                           nextGridLevel0.buyPrice,
-                                        )
-                                      : setTosModal({
-                                          text: buildResetTosText(
-                                            level0.shares,
-                                            level0.sellPrice,
-                                            nextGridLevel0.shares,
-                                            nextGridLevel0.buyPrice,
-                                          ),
-                                        });
+                                        ),
+                                      });
+                                    }
                                   }}
                                 >
                                   {isQueued ? "" : "+"}

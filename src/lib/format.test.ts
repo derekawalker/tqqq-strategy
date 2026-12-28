@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { fmt, fmtDate, fmtDateShort, toDateKey, fmtDateKey, fmtTime, weekStart, createMask } from "./format";
+import { fmt, toDateKey, fmtDateKey, weekStart, createMask } from "./format";
 
 describe("fmt", () => {
   it("formats with 2 decimal places by default", () => {

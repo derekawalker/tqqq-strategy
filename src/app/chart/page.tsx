@@ -9,7 +9,6 @@ import {
 } from "recharts";
 import { useApp } from "@/lib/context/AppContext";
 import { useLevels } from "@/lib/hooks/useLevels";
-import { useAccountColor } from "@/lib/hooks/useAccountColor";
 import { useChartCandles } from "@/lib/hooks/useChartCandles";
 import { fmtTime, fmtDateTime } from "@/lib/format";
 import type { Candle } from "@/app/api/chart/route";
@@ -44,7 +43,6 @@ function LegendDash({ color }: { color: string }) {
 export default function ChartPage() {
   const { quote } = useApp();
   const levelsSummary = useLevels();
-  const color = useAccountColor();
   const isMobile = useMediaQuery("(max-width: 768px)");
 
   const [range, setRange] = useState<"1d" | "1w" | "1m">(() => {

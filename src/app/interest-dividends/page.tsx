@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import { useMediaQuery } from "@mantine/hooks";
 import {
-  Table, Text, Group, Stack, Skeleton, Paper, Badge, ScrollArea, SimpleGrid,
+  Table, Text, Stack, Skeleton, Paper, Badge, ScrollArea, SimpleGrid,
 } from "@mantine/core";
 import { Outfit } from "next/font/google";
 import { useApp } from "@/lib/context/AppContext";

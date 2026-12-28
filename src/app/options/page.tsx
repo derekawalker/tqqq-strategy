@@ -584,21 +584,12 @@ function progressPct(
 
 function PositionAdvice({
   position,
-  inSafeZone,
-  itm,
-  levelNums,
-  currentLevel,
   privacyMode,
 }: {
   position: OptionPosition;
-  inSafeZone: boolean;
-  itm: boolean;
-  levelNums: number[];
-  currentLevel: number;
   privacyMode: boolean;
 }) {
   const mask = createMask(privacyMode);
-  const isPut = position.putCall === "PUT";
   const lime = "var(--mantine-color-lime-5)";
   const yellow = "var(--mantine-color-yellow-5)";
   const red = "var(--mantine-color-red-5)";
@@ -809,8 +800,6 @@ function buildPutRows(
     strikeToLevels.get(s)!.push(n);
   }
 
-  // High put strike: current level; low put strike: last level
-  const highStrike = putStrikeForLevel(levels[currentLevel]);
   const lowStrike = putStrikeForLevel(levels[levels.length - 1]);
   const safeEdge = putStrikeForLevel(
     levels[Math.min(minSafe, levels.length - 1)],
@@ -907,13 +896,11 @@ function PositionCells({
   position,
   color,
   privacyMode,
-  inSafeZone,
   withBorder,
 }: {
   position: OptionPosition | null;
   color: string;
   privacyMode: boolean;
-  inSafeZone: boolean;
   withBorder?: boolean;
 }) {
   const mask = createMask(privacyMode);
@@ -1123,7 +1110,6 @@ function PutsTable({
   btoPositions,
   riskStrike,
   riskStrikeAvg,
-  currentLevel,
   spot,
   baseIv,
   targetDte,
@@ -1138,7 +1124,6 @@ function PutsTable({
   btoPositions: OptionPosition[];
   riskStrike: number | null;
   riskStrikeAvg: number | null;
-  currentLevel: number;
   spot: number;
   baseIv: number | null;
   targetDte: number;
@@ -1162,7 +1147,7 @@ function PutsTable({
   const toggleAdvice = (key: string) =>
     setExpandedKeys((prev) => {
       const next = new Set(prev);
-      next.has(key) ? next.delete(key) : next.add(key);
+      if (!next.delete(key)) next.add(key);
       return next;
     });
 
@@ -1339,12 +1324,12 @@ function PutsTable({
                           <Text size="sm" c="dimmed">—</Text>
                         )}
                       </Table.Td>
-                      <PositionCells position={firstPos} color={color} privacyMode={privacyMode} inSafeZone={row.inSafeZone} withBorder={!!firstPos && firstExpanded} />
+                      <PositionCells position={firstPos} color={color} privacyMode={privacyMode} withBorder={!!firstPos && firstExpanded} />
                     </Table.Tr>
                     {firstPos && firstExpanded && (
                       <Table.Tr bg={rowBg} style={{ opacity: dim ? 0.4 : 1 }}>
                         <Table.Td colSpan={7} py={4} style={{ borderTop: "1px dashed var(--mantine-color-dark-3)", borderLeft: POSITION_BORDER, borderRight: POSITION_BORDER, borderBottom: POSITION_BORDER }}>
-                          <PositionAdvice position={firstPos} inSafeZone={row.inSafeZone} itm={row.itm} levelNums={row.levelNums} currentLevel={currentLevel} privacyMode={privacyMode} />
+                          <PositionAdvice position={firstPos} privacyMode={privacyMode} />
                         </Table.Td>
                       </Table.Tr>
                     )}
@@ -1363,12 +1348,12 @@ function PutsTable({
                             <Table.Td style={expanded ? { borderTop: POSITION_BORDER } : undefined} />
                             <Table.Td style={expanded ? { borderTop: POSITION_BORDER } : undefined} />
                             <Table.Td style={expanded ? { borderTop: POSITION_BORDER } : undefined} />
-                            <PositionCells position={pos} color={color} privacyMode={privacyMode} inSafeZone={row.inSafeZone} withBorder={expanded} />
+                            <PositionCells position={pos} color={color} privacyMode={privacyMode} withBorder={expanded} />
                           </Table.Tr>
                           {expanded && (
                             <Table.Tr bg={rowBg}>
                               <Table.Td colSpan={7} py={4} style={{ borderTop: "1px dashed var(--mantine-color-dark-3)", borderLeft: POSITION_BORDER, borderRight: POSITION_BORDER, borderBottom: POSITION_BORDER }}>
-                                <PositionAdvice position={pos} inSafeZone={row.inSafeZone} itm={row.itm} levelNums={row.levelNums} currentLevel={currentLevel} privacyMode={privacyMode} />
+                                <PositionAdvice position={pos} privacyMode={privacyMode} />
                               </Table.Td>
                             </Table.Tr>
                           )}
@@ -1633,7 +1618,6 @@ function OptionsPageInner() {
           btoPositions={putBtoPositions}
           riskStrike={riskStrikePut}
           riskStrikeAvg={riskStrikeAvgPut}
-          currentLevel={levelsSummary?.currentLevel ?? -1}
           spot={quote.price}
           baseIv={baseIv}
           targetDte={targetDte}
@@ -1674,7 +1658,6 @@ function OptionsPageInner() {
           btoPositions={putBtoPositions}
           riskStrike={riskStrikePut}
           riskStrikeAvg={riskStrikeAvgPut}
-          currentLevel={levelsSummary?.currentLevel ?? -1}
           spot={quote.price}
           baseIv={baseIv}
           targetDte={targetDte}
