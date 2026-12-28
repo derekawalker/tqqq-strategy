@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { useApp } from "@/lib/context/AppContext";
 import type { Alerts } from "@/lib/context/AppContext";
 import { useLevels } from "@/lib/hooks/useLevels";
+import { expectedShares } from "@/lib/levels";
 
 // ── Style variables ────────────────────────────────────────────────────────────
 const ALERT_COLOR   = "orange";
@@ -24,6 +25,7 @@ interface AlertContext {
   alerts: Alerts;
   tqqqShares: number;
   levelShares: number;
+  currentLevel: number;
 }
 
 interface AlertDef {
@@ -47,10 +49,12 @@ const PAGE_ALERT_MAP: Record<string, AlertDef[]> = {
   ],
   "/levels": [
     {
-      title: "Level Mismatch",
+      title: "Share Count Off",
       triggered: (a) => a.levelMatch === false,
-      description: ({ tqqqShares, levelShares }) =>
-        `Schwab shows that you own ${tqqqShares.toLocaleString()} TQQQ shares, but the sum of the levels owned in this app show ${levelShares.toLocaleString()} shares.`,
+      description: ({ tqqqShares, levelShares, currentLevel }) => {
+        const diff = tqqqShares - levelShares;
+        return `At level ${currentLevel} you should hold ${levelShares.toLocaleString()} TQQQ shares. You hold ${tqqqShares.toLocaleString()}, which is ${Math.abs(diff).toLocaleString()} too ${diff > 0 ? "many" : "few"}.`;
+      },
     },
   ],
   "/working-orders": [
@@ -97,9 +101,9 @@ export function PageAlertBanner() {
 
   const levelShares = testMode
     ? 142
-    : (levelsSummary?.ownedLevels.reduce((sum, l) => sum + l.shares, 0) ?? 0);
+    : (levelsSummary ? expectedShares(levelsSummary) : 0);
 
-  const ctx: AlertContext = { alerts, tqqqShares, levelShares };
+  const ctx: AlertContext = { alerts, tqqqShares, levelShares, currentLevel: levelsSummary?.currentLevel ?? -1 };
 
   const defs = PAGE_ALERT_MAP[pathname] ?? [];
   const active = defs.filter((d) => d.triggered(alerts));

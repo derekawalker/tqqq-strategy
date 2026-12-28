@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { computeLevels, computeNextGridLevel0, matchLevel, matchOrder, matchFill, computeCurrentLevel, countOrdersByLevel, levelForPrice, levelOfFill, cumulativeShares } from "./levels";
+import { computeLevels, computeNextGridLevel0, matchLevel, matchOrder, matchFill, computeCurrentLevel, countOrdersByLevel, levelForPrice, levelOfFill, cumulativeShares, expectedShares, summarizeLevels } from "./levels";
 
 // ── computeLevels ─────────────────────────────────────────────────────────────
 
@@ -317,5 +317,39 @@ describe("levelOfFill and cumulativeShares", () => {
     const total = cumulativeShares(levels);
     expect(total[0]).toBe(levels[0].shares);
     expect(total[2]).toBe(levels[0].shares + levels[1].shares + levels[2].shares);
+  });
+});
+
+describe("summarizeLevels ownership", () => {
+  const settings = { levelStartingCash: 200000, initialLotPrice: 70, sellPercentage: 5, reductionFactor: 0.95, levelResetDate: null };
+  const levels = computeLevels(200000, 70, 5, 0.95);
+  const fill = (side: "BUY" | "SELL", n: number, day: number) => {
+    const price = side === "BUY" ? levels[n].buyPrice : levels[n].sellPrice;
+    return { side, shares: levels[n].shares, fillPrice: price, limitPrice: price, time: `2026-10-0${day}T14:00:00Z` };
+  };
+
+  it("expects every level through the current one, including levels with no buy on record", () => {
+    // Newest first: level 1 never bought, level 2 last sold, then level 4 bought
+    const summary = summarizeLevels(settings, [fill("BUY", 4, 5), fill("BUY", 3, 4), fill("SELL", 2, 3), fill("BUY", 2, 2), fill("BUY", 0, 1)])!;
+    expect(summary.currentLevel).toBe(4);
+    expect(summary.ownedLevels.map((l) => l.n)).toEqual([0, 1, 2, 3, 4]);
+    expect(expectedShares(summary)).toBe(cumulativeShares(levels)[4]);
+  });
+
+  it("is not pulled back up by an old sell once deeper levels are bought", () => {
+    const fills = [fill("BUY", 6, 5), fill("BUY", 5, 4), fill("SELL", 3, 3), fill("BUY", 3, 2)];
+    expect(summarizeLevels(settings, fills)!.currentLevel).toBe(6);
+    // Selling 6, then 5, lands on 4 although 3 and 4 have no current buy on record
+    expect(summarizeLevels(settings, [fill("SELL", 5, 7), fill("SELL", 6, 6), ...fills])!.currentLevel).toBe(4);
+  });
+
+  it("handles several sells from one gap up in any order", () => {
+    const buys = [fill("BUY", 3, 1), fill("BUY", 2, 1), fill("BUY", 1, 1), fill("BUY", 0, 1)];
+    expect(summarizeLevels(settings, [fill("SELL", 3, 2), fill("SELL", 2, 2), ...buys])!.currentLevel).toBe(1);
+    expect(summarizeLevels(settings, [fill("SELL", 2, 2), fill("SELL", 3, 2), ...buys])!.currentLevel).toBe(1);
+  });
+
+  it("expects nothing when no level is owned", () => {
+    expect(expectedShares(summarizeLevels(settings, [])!)).toBe(0);
   });
 });

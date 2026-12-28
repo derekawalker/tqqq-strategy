@@ -6,7 +6,7 @@ import { IconCheck, IconPlayerPlayFilled } from "@tabler/icons-react";
 import { useMediaQuery } from "@mantine/hooks";
 import { useApp } from "@/lib/context/AppContext";
 import { useLevels } from "@/lib/hooks/useLevels";
-import { cumulativeShares, levelForPrice } from "@/lib/levels";
+import { cumulativeShares, expectedShares, levelForPrice } from "@/lib/levels";
 import { useBalances } from "@/lib/hooks/useBalances";
 import { fmt, createMask } from "@/lib/format";
 import { useAccountColor } from "@/lib/hooks/useAccountColor";
@@ -100,7 +100,7 @@ export default function LevelsPage() {
       : null;
 
   const sharesThrough = cumulativeShares(levels);
-  const totalShares = ownedLevels.reduce((sum, l) => sum + l.shares, 0);
+  const totalShares = expectedShares(summary);
   const totalCost = ownedLevels.reduce((sum, l) => sum + l.cost, 0);
   const totalGainLoss = ownedLevels.reduce(
     (sum, l) => sum + (quote.price - l.buyPrice) * l.shares,
@@ -213,7 +213,7 @@ export default function LevelsPage() {
         </Table.Thead>
         <Table.Tbody>
           {levels.map(({ n, buyPrice, sellPrice, shares, cost }) => {
-            const owned = currentLevel >= 0 && n <= currentLevel;
+            const owned = n <= currentLevel;
             const inRange = n === priceLevel;
             const progress = inRange
               ? Math.min(100, ((quote.price - buyPrice) / (sellPrice - buyPrice)) * 100)

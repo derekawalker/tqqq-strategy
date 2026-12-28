@@ -12,7 +12,7 @@ import SettingsModal from "@/components/SettingsModal";
 import { SideNav, BottomNav } from "@/components/AppNav";
 import { useApp } from "@/lib/context/AppContext";
 import { useLevels } from "@/lib/hooks/useLevels";
-import { countOrdersByLevel, matchOrder } from "@/lib/levels";
+import { countOrdersByLevel, expectedShares, matchOrder } from "@/lib/levels";
 import { clearBrokerCache } from "@/lib/brokerCache";
 import { usePendingBuyCost } from "@/lib/hooks/usePendingBuyCost";
 import { useCSPCollateral } from "@/lib/hooks/useCSPCollateral";
@@ -71,9 +71,9 @@ function AppShellInner({ children }: { children: ReactNode }) {
       setAlerts((prev) => ({ ...prev, levelMatch: null }));
       return;
     }
-    const totalLevelShares = levelsSummary.ownedLevels.reduce((sum, l) => sum + l.shares, 0);
-    const match = tqqqShares > 0 && totalLevelShares > 0
-      ? tqqqShares === totalLevelShares
+    const expected = expectedShares(levelsSummary);
+    const match = tqqqShares > 0 && expected > 0
+      ? tqqqShares === expected
       : null;
     setAlerts((prev) => ({ ...prev, levelMatch: match }));
   // eslint-disable-next-line react-hooks/exhaustive-deps

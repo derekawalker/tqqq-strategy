@@ -137,39 +137,22 @@ export function matchFill(levels: Level[], o: FillOrder): number {
   return matchPriceThenShares(levels, o.side, o.shares, o.limitPrice ?? o.fillPrice);
 }
 
-/** Side of the most recent fill on each level. `orders` must be sorted newest first. */
-function lastFillSides(levels: Level[], orders: FillOrder[]): Map<number, "BUY" | "SELL"> {
-  const lastFillSide = new Map<number, "BUY" | "SELL">();
-  for (const o of orders) {
-    const idx = matchFill(levels, o);
-    if (idx !== -1 && !lastFillSide.has(idx)) lastFillSide.set(idx, o.side);
-  }
-  return lastFillSide;
-}
-
 /**
- * Given a list of fills (sorted newest first) and computed levels, returns the
- * current level index (highest owned level), or -1 if nothing is owned.
+ * The deepest level held, or -1 if none, from fills sorted newest first. Replays them in order:
+ * buying a level takes the ladder down to it, selling one takes it to the level above. The
+ * max/min keep fills from one gap move right in whatever order the broker lists them.
+ *
+ * Levels in between need no buy of their own on record, so one covered by a transfer or a
+ * catch-up purchase doesn't pull the answer up to the last level that has one.
  */
 export function computeCurrentLevel(levels: Level[], orders: FillOrder[]): number {
-  const lastFillSide = lastFillSides(levels, orders);
-
-  const ownedIndices = new Set(
-    [...lastFillSide.entries()].filter(([, side]) => side === "BUY").map(([i]) => i)
-  );
-
-  let currentLevel = ownedIndices.size > 0 ? Math.max(...ownedIndices) : -1;
-
-  for (const o of orders) {
-    if (o.side !== "SELL") continue;
-    const idx = matchFill(levels, o);
+  let current = -1;
+  for (let i = orders.length - 1; i >= 0; i--) {
+    const idx = matchFill(levels, orders[i]);
     if (idx === -1) continue;
-    if (lastFillSide.get(idx) !== "SELL") continue;
-    if (currentLevel >= idx) currentLevel = idx - 1;
-    break;
+    current = orders[i].side === "BUY" ? Math.max(current, idx) : Math.min(current, idx - 1);
   }
-
-  return currentLevel;
+  return current;
 }
 
 export function computeLevels(
@@ -194,7 +177,11 @@ export function computeLevels(
 export interface LevelsSummary {
   levels: Level[];
   currentLevel: number;
-  /** Levels whose most recent fill was a buy, down to the current level. */
+  /**
+   * Every level through the current one: what the strategy should be holding. Deliberately not
+   * "levels with a buy on record": shares transferred in, or bought in one lot after adding
+   * funds, have no fill at the level they cover.
+   */
   ownedLevels: Level[];
 }
 
@@ -216,8 +203,7 @@ export function summarizeLevels(
   const resetDate = s.levelResetDate;
   const relevant = resetDate ? fills.filter((o) => new Date(o.time) >= resetDate) : fills;
   const currentLevel = computeCurrentLevel(levels, relevant);
-  const sides = lastFillSides(levels, relevant);
-  const ownedLevels = levels.filter((_, i) => sides.get(i) === "BUY" && i <= currentLevel);
+  const ownedLevels = levels.slice(0, currentLevel + 1);
   return { levels, currentLevel, ownedLevels };
 }
 
@@ -226,6 +212,11 @@ export function levelOfFill(levels: Level[], resetDate: Date | null, fill: FillO
   if (resetDate && new Date(fill.time) < resetDate) return null;
   const idx = matchFill(levels, fill);
   return idx === -1 ? null : levels[idx].n;
+}
+
+/** Shares the strategy should be holding at the current level. */
+export function expectedShares({ ownedLevels }: LevelsSummary): number {
+  return ownedLevels.reduce((sum, l) => sum + l.shares, 0);
 }
 
 /** Shares held if every level down to each one is owned, by level index. */
