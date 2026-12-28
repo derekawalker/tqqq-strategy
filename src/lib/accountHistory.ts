@@ -15,6 +15,9 @@ import { readSetting, writeSetting } from "@/lib/settings";
  * was entered long before (Schwab matches the order's entered→closed lifetime, tastytrade its
  * terminal time). So a GTC ladder order placed weeks ago that fills today always comes back in
  * the recent fetch, and the stored part never needs revisiting.
+ *
+ * The brokers are only asked for the last year, so the store is the only copy of anything older.
+ * It must never be replaced by a fetch alone.
  */
 export interface AccountHistory {
   filled: FilledOrder[];
@@ -94,7 +97,7 @@ export function optionOpenDates(filledOptions: FilledOptionOrder[]): Map<string,
 function save(key: string, history: AccountHistory, now: number, fullAt: string): Promise<void> {
   const cutoff = now - SETTLE_MS;
   const stored: StoredHistory = {
-    ...slice(history, now - YEAR_MS, cutoff),
+    ...slice(history, -Infinity, cutoff),
     cutoff: new Date(cutoff).toISOString(),
     fullAt,
   };
@@ -102,7 +105,7 @@ function save(key: string, history: AccountHistory, now: number, fullAt: string)
 }
 
 /**
- * The account's last year of history: stored records plus a live fetch of everything since the
+ * The account's whole known history: stored records plus a live fetch of everything since the
  * stored cutoff. `fetchRange` asks the broker for every record in [from, to].
  */
 export async function loadAccountHistory(
@@ -115,11 +118,21 @@ export async function loadAccountHistory(
   const yearAgo = now - YEAR_MS;
   const fetchFull = () => fetchRange(new Date(yearAgo), new Date(now));
 
-  const stored = await readSetting<StoredHistory>(key).catch(() => null);
+  let unreadable = false;
+  const stored = await readSetting<StoredHistory>(key).catch(() => {
+    unreadable = true;
+    return null;
+  });
   const valid = stored && KEYS.every((k) => Array.isArray(stored[k])) && !Number.isNaN(Date.parse(stored.cutoff));
   if (!valid) {
     const full = await fetchFull();
-    after(() => save(key, full, now, new Date(now).toISOString()).catch(() => {}));
+    // Only a missing store may be filled from a fetch; saving over one that failed to load would
+    // erase everything older than a year.
+    if (stored === null && !unreadable) {
+      after(() => save(key, full, now, new Date(now).toISOString()).catch(() => {}));
+    } else {
+      console.error(`Stored history ${key} could not be read; left as it is`);
+    }
     return slice(full, yearAgo, Infinity);
   }
 
@@ -127,12 +140,13 @@ export async function loadAccountHistory(
   // Start a day earlier than the seam so records just past it are built with their full context
   // (tastytrade merges partial fills that land minutes apart).
   const live = await fetchRange(new Date(seam - OVERLAP_MS), new Date(now));
-  const merged = slice(mergeHistory(stored, live, seam), yearAgo, Infinity);
+  const merged = mergeHistory(stored, live, seam);
 
   if (now - Date.parse(stored.fullAt) > FULL_REFRESH_MS) {
     after(() =>
       fetchFull()
-        .then((full) => save(key, full, now, new Date(now).toISOString()))
+        // Replace the last year, keep what's older. A day in from the fetch's edge, for full context.
+        .then((full) => save(key, mergeHistory(stored, full, yearAgo + OVERLAP_MS), now, new Date(now).toISOString()))
         .catch(() => {}),
     );
   } else if (now - SETTLE_MS - Date.parse(stored.cutoff) > DAY_MS) {

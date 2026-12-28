@@ -11,6 +11,7 @@ vi.mock("@/lib/settings", () => ({
   writeSetting: vi.fn(async (k: string, v: unknown) => void store.set(k, structuredClone(v))),
 }));
 
+const { readSetting } = await import("@/lib/settings");
 const { loadAccountHistory, mergeHistory, optionOpenDates } = await import("./accountHistory");
 
 const DAY = 864e5;
@@ -130,6 +131,35 @@ describe("loadAccountHistory", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
     const next = await loadAccountHistory("schwab", "123", broker(withFills()));
     expect(next.filled.map((o) => o.orderId)).toEqual([9, 1]);
+  });
+
+  it("keeps records older than a year, through incremental saves and full refreshes", async () => {
+    const all = withFills(fill(1, 364), fill(2, 100));
+    await loadAccountHistory("schwab", "123", broker(all));
+    await flushAfter();
+
+    // Three days on, fill 1 is older than the broker is asked for.
+    vi.setSystemTime(NOW + 3 * DAY);
+    const h = await loadAccountHistory("schwab", "123", broker(all));
+    expect(h.filled.map((o) => o.orderId)).toEqual([2, 1]);
+    await flushAfter(); // daily full refresh
+
+    vi.setSystemTime(NOW + 3.9 * DAY);
+    store.set(KEY, { ...(store.get(KEY) as object), cutoff: at(9) });
+    await loadAccountHistory("schwab", "123", broker(all));
+    await flushAfter(); // incremental save
+    expect((store.get(KEY) as AccountHistory).filled.map((o) => o.orderId)).toEqual([2, 1]);
+  });
+
+  it("never saves over a store it couldn't read", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(readSetting).mockRejectedValueOnce(new Error("offline"));
+    expect((await loadAccountHistory("schwab", "123", broker(withFills(fill(1, 100))))).filled).toHaveLength(1);
+    expect(pending).toHaveLength(0);
+
+    store.set(KEY, { junk: true });
+    await loadAccountHistory("schwab", "123", broker(withFills(fill(1, 100))));
+    expect(pending).toHaveLength(0);
   });
 
   it("falls back to a full fetch when the stored value is unreadable", async () => {

@@ -9,6 +9,7 @@ import {
   parseOptionPosition,
   parseExpiredOptionOrder,
   parseTransaction,
+  OPEN_ORDER_STATUSES,
   FilledOrder,
   FilledOptionOrder,
   WorkingOrder,
@@ -104,20 +105,19 @@ async function fetchHistory(accountNumber: string, fromDate: Date, toDate: Date)
   return { filled, filledOptions, expiredOptions, transactions };
 }
 
+const openStatuses = OPEN_ORDER_STATUSES.map((s) => `status[]=${s.replace(" ", "+")}`).join("&");
+
 async function fetchAccountData(accountNumber: string): Promise<AccountSlice> {
-  const [history, workingRes, positionsRes, balanceRes] = await Promise.all([
+  const [history, workingRaw, positionsRes, balanceRes] = await Promise.all([
     loadAccountHistory("tastytrade", accountNumber, (f, t) => fetchHistory(accountNumber, f, t)),
-    tastyFetch(`/accounts/${accountNumber}/orders?status[]=Live&status[]=Pending&status[]=Received`),
+    // Throws if any page fails: "no open orders" would invite placing them all again.
+    fetchAllPages(`/accounts/${accountNumber}/orders?${openStatuses}`, ORDERS_PER_PAGE),
     tastyFetch(`/accounts/${accountNumber}/positions`),
     tastyFetch(`/accounts/${accountNumber}/balances`),
   ]);
   const { filled, filledOptions, expiredOptions, transactions } = history;
 
-  // A failed request must fail the load: "no open orders" would invite placing them all again.
-  if (!workingRes.ok) throw new Error(`tastytrade open orders request failed: ${workingRes.status}`);
   if (!positionsRes.ok) throw new Error(`tastytrade positions request failed: ${positionsRes.status}`);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const workingRaw: any[] = (await workingRes.json()).data?.items ?? [];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const positionsRaw: any[] = (await positionsRes.json()).data?.items ?? [];
   const balanceData = balanceRes.ok ? (await balanceRes.json()).data : null;

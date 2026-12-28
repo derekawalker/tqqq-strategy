@@ -123,6 +123,30 @@ export function countOrdersByLevel(
   return { byLevel, unmatched, offSize };
 }
 
+/** Schwab orders waiting on another order. A level may hold several on purpose, as a chain. */
+const CHAINED_STATUSES = ["AWAITING_PARENT_ORDER", "PENDING_ACTIVATION"];
+
+/**
+ * Where more than one open order sits on the same side of the same level, as "<side>-L<index>",
+ * or "<side>-S<shares>" for orders that match no level. Share count alone isn't enough when a
+ * level matches: two levels can share one.
+ */
+export function duplicateOrderKeys(
+  levels: Level[],
+  orders: { side: "BUY" | "SELL"; shares: number; limitPrice: number; status: string }[],
+): Set<string> {
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const o of orders) {
+    if (CHAINED_STATUSES.includes(o.status)) continue;
+    const idx = matchOrder(levels, o.side, o.shares, o.limitPrice);
+    const key = `${o.side}-${idx >= 0 ? `L${idx}` : `S${o.shares}`}`;
+    if (seen.has(key)) duplicates.add(key);
+    seen.add(key);
+  }
+  return duplicates;
+}
+
 export interface FillOrder {
   side: "BUY" | "SELL";
   shares: number;

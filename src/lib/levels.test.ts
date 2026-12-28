@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { computeLevels, computeNextGridLevel0, matchLevel, matchOrder, matchFill, computeCurrentLevel, countOrdersByLevel, levelForPrice, levelOfFill, cumulativeShares, expectedShares, summarizeLevels } from "./levels";
+import { computeLevels, computeNextGridLevel0, matchLevel, matchOrder, matchFill, computeCurrentLevel, countOrdersByLevel, duplicateOrderKeys, levelForPrice, levelOfFill, cumulativeShares, expectedShares, summarizeLevels } from "./levels";
 
 // ── computeLevels ─────────────────────────────────────────────────────────────
 
@@ -358,5 +358,24 @@ describe("summarizeLevels ownership", () => {
 
   it("expects nothing when no level is owned", () => {
     expect(expectedShares(summarizeLevels(settings, [])!)).toBe(0);
+  });
+});
+
+describe("duplicateOrderKeys", () => {
+  const levels = computeLevels(200000, 70, 5, 0.95);
+  const buy = (n: number, status: string) => ({ side: "BUY" as const, shares: levels[n].shares, limitPrice: levels[n].buyPrice, status });
+
+  it("flags two open orders on one side of a level, whatever the broker calls them", () => {
+    expect([...duplicateOrderKeys(levels, [buy(3, "Live"), buy(3, "Routed"), buy(4, "Live")])]).toEqual(["BUY-L3"]);
+    expect([...duplicateOrderKeys(levels, [buy(3, "WORKING"), buy(3, "WORKING")])]).toEqual(["BUY-L3"]);
+  });
+
+  it("ignores Schwab orders waiting on a parent", () => {
+    const orders = [buy(3, "WORKING"), buy(3, "AWAITING_PARENT_ORDER"), buy(3, "PENDING_ACTIVATION")];
+    expect(duplicateOrderKeys(levels, orders).size).toBe(0);
+  });
+
+  it("falls back to share count without a ladder", () => {
+    expect([...duplicateOrderKeys([], [buy(3, "Live"), buy(3, "Live")])]).toEqual([`BUY-S${levels[3].shares}`]);
   });
 });

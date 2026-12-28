@@ -155,9 +155,12 @@ export function parseFilledOptionOrder(order: any, accountNumber: string): Fille
   return result;
 }
 
+/** Received → Routed → In Flight → Live: an order is open from the moment it's accepted. */
+export const OPEN_ORDER_STATUSES = ["Live", "Pending", "Received", "Routed", "In Flight"];
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function parseWorkingOrder(order: any, accountNumber: string): WorkingOrder | null {
-  if (!["Live", "Pending", "Received", "Routed"].includes(order.status)) return null;
+  if (!OPEN_ORDER_STATUSES.includes(order.status)) return null;
   const leg = tqqqLeg(order);
   if (!leg) return null;
   const side: "BUY" | "SELL" = (leg.action as string).startsWith("Buy") ? "BUY" : "SELL";

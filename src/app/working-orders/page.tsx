@@ -30,7 +30,8 @@ import {
 import { OrderQueue, type QueueItem } from "@/components/OrderQueue";
 import { useApp } from "@/lib/context/AppContext";
 import { useLevels } from "@/lib/hooks/useLevels";
-import { computeNextGridLevel0, countOrdersByLevel, levelForPrice, matchOrder } from "@/lib/levels";
+import { computeNextGridLevel0, countOrdersByLevel, duplicateOrderKeys, levelForPrice, matchOrder } from "@/lib/levels";
+import { submitOrderQueue, type QueuedCancel, type QueuedOrder } from "@/lib/orderQueue";
 import { useBalances } from "@/lib/hooks/useBalances";
 import { fmt, createMask } from "@/lib/format";
 import { useAccountColor } from "@/lib/hooks/useAccountColor";
@@ -113,7 +114,13 @@ function buildResetTosText(
   ].join("\n");
 }
 
+/** Remounted per account, so a queue or open dialog never carries over to another account. */
 export default function WorkingOrdersPage() {
+  const { activeAccount } = useApp();
+  return <WorkingOrders key={activeAccount?.accountNumber} />;
+}
+
+function WorkingOrders() {
   const {
     workingOrders,
     snapshotLoading,
@@ -132,21 +139,8 @@ export default function WorkingOrdersPage() {
   const [orderLoading, setOrderLoading] = useState(false);
   const isTastytrade = activeAccount?.broker === "tastytrade";
 
-  interface QueuedPlaceOrder {
-    side: "BUY" | "SELL";
-    shares: number;
-    price: number;
-  }
-  interface QueuedCancelOrder {
-    orderId: string;
-    accountNumber: string;
-    side: "BUY" | "SELL";
-    shares: number;
-    price: number;
-  }
-
-  const [queuedPlaceOrders, setQueuedPlaceOrders] = useState<QueuedPlaceOrder[]>([]);
-  const [queuedCancelOrders, setQueuedCancelOrders] = useState<QueuedCancelOrder[]>([]);
+  const [queuedPlaceOrders, setQueuedPlaceOrders] = useState<QueuedOrder[]>([]);
+  const [queuedCancelOrders, setQueuedCancelOrders] = useState<QueuedCancel[]>([]);
 
   const isPlaceOrderQueued = (side: "BUY" | "SELL", shares: number, price: number) =>
     queuedPlaceOrders.some((o) => o.side === side && o.shares === shares && o.price === price);
@@ -175,12 +169,14 @@ export default function WorkingOrdersPage() {
     if (dataIsLive) setTosModal(modal);
   };
 
-  const openCancelConfirm = (order: QueuedCancelOrder) => {
+  const openCancelConfirm = (order: QueuedCancel) => {
     if (dataIsLive) setCancelConfirm(order);
   };
 
   const directQueueOrder = (side: "BUY" | "SELL", shares: number, price: number) => {
-    if (dataIsLive) setQueuedPlaceOrders((prev) => [...prev, { side, shares, price }]);
+    if (!dataIsLive || !activeAccount) return;
+    const { accountNumber } = activeAccount;
+    setQueuedPlaceOrders((prev) => [...prev, { accountNumber, side, shares, price }]);
   };
 
   const directQueueCancel = (orderId: string, accountNumber: string, side: "BUY" | "SELL", shares: number, price: number) => {
@@ -190,61 +186,12 @@ export default function WorkingOrdersPage() {
   const submitQueue = async () => {
     if (!activeAccount || !dataIsLive) return;
     setOrderLoading(true);
-
-    const errors: string[] = [];
-    const cancelOks: boolean[] = [];
-    const placeOks: boolean[] = [];
-
-    // Submit all cancellations first
-    for (const order of queuedCancelOrders) {
-      let ok = false;
-      try {
-        const res = await fetch("/api/tastytrade/orders", {
-          method: "DELETE",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ orderId: order.orderId, accountNumber: order.accountNumber }),
-        });
-        if (res.ok) ok = true;
-        else {
-          const json = await res.json();
-          errors.push(`Cancel ${order.side}: ${json?.error?.message ?? (typeof json?.error === "string" ? json.error : "failed")}`);
-        }
-      } catch {
-        errors.push(`Cancel ${order.side}: Network error`);
-      }
-      cancelOks.push(ok);
-    }
-
-    // Then submit all new orders
-    for (const order of queuedPlaceOrders) {
-      let ok = false;
-      try {
-        const res = await fetch("/api/tastytrade/orders", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            accountNumber: activeAccount.accountNumber,
-            side: order.side,
-            shares: order.shares,
-            price: order.price,
-          }),
-        });
-        const json = await res.json();
-        if (res.ok) ok = true;
-        else {
-          const raw = json?.error?.errors?.[0]?.message ?? json?.error?.message ?? json?.error?.error ?? json?.error;
-          errors.push(`${order.side} ${order.shares}: ${typeof raw === "string" ? raw : JSON.stringify(raw)}`);
-        }
-      } catch {
-        errors.push(`${order.side} ${order.shares}: Network error`);
-      }
-      placeOks.push(ok);
-    }
-
-    if (cancelOks.some(Boolean) || placeOks.some(Boolean)) tickRefresh();
+    const { done, errors } = await submitOrderQueue(queuedCancelOrders, queuedPlaceOrders);
+    // Refresh even when everything failed: the open orders on screen may be why.
+    tickRefresh();
     // Keep any failures queued for retry; drop the ones that succeeded.
-    setQueuedCancelOrders((prev) => prev.filter((_, i) => !cancelOks[i]));
-    setQueuedPlaceOrders((prev) => prev.filter((_, i) => !placeOks[i]));
+    setQueuedCancelOrders((prev) => prev.filter((o) => !done.has(o)));
+    setQueuedPlaceOrders((prev) => prev.filter((o) => !done.has(o)));
     setQueueErrors(errors);
     setOrderLoading(false);
   };
@@ -383,28 +330,16 @@ export default function WorkingOrdersPage() {
         )
       : null;
 
-  // Duplicate = more than one WORKING order on the same side of the same level
-  // (or same share count when no level matches). Keys: "L<index>" / "S<shares>".
   const priceLevel =
     levelsSummary && !quote.loading
       ? levelForPrice(levelsSummary.levels, quote.price)
       : -1;
 
+  // Rows holding duplicate orders. Keys: "L<index>" / "S<shares>".
   const duplicateKeys = useMemo(() => {
-    const workingOnly = workingOrders.filter((o) => o.status === "WORKING");
-    const counts = new Map<string, number>();
-    for (const o of workingOnly) {
-      const idx = levelsSummary
-        ? matchOrder(levelsSummary.levels, o.side, o.shares, o.limitPrice)
-        : -1;
-      const rowKey = idx >= 0 ? `L${idx}` : `S${o.shares}`;
-      counts.set(`${o.side}-${rowKey}`, (counts.get(`${o.side}-${rowKey}`) ?? 0) + 1);
-    }
-    const dupes = new Set<string>();
-    for (const [key, n] of counts) {
-      if (n > 1) dupes.add(key.slice(key.indexOf("-") + 1));
-    }
-    return dupes;
+    const keys = duplicateOrderKeys(levelsSummary?.levels ?? [], workingOrders);
+    // Rows cover both sides, so drop the side from the key
+    return new Set([...keys].map((key) => key.slice(key.indexOf("-") + 1)));
   }, [workingOrders, levelsSummary]);
 
   if (snapshotLoading) {

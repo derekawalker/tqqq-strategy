@@ -11,7 +11,7 @@ import SettingsModal from "@/components/SettingsModal";
 import { SideNav, BottomNav } from "@/components/AppNav";
 import { useApp } from "@/lib/context/AppContext";
 import { useLevels } from "@/lib/hooks/useLevels";
-import { countOrdersByLevel, expectedShares, matchOrder } from "@/lib/levels";
+import { countOrdersByLevel, duplicateOrderKeys, expectedShares } from "@/lib/levels";
 import { clearBrokerCache } from "@/lib/brokerCache";
 import { usePendingBuyCost } from "@/lib/hooks/usePendingBuyCost";
 import { useCSPCollateral } from "@/lib/hooks/useCSPCollateral";
@@ -50,16 +50,7 @@ function AppShellInner({ children }: { children: ReactNode }) {
         if ((c.buys > 0 || c.sells > 0) && threshold > 0 && (c.buys < threshold || c.sells < threshold)) { hasWarning = true; break; }
       }
     }
-    // Duplicate detection: WORKING-status orders with same side + level
-    // (same share count alone isn't a duplicate — two levels can share a qty)
-    const workingOnly = workingOrders.filter((o) => o.status === "WORKING");
-    const workingCounts = new Map<string, number>();
-    for (const o of workingOnly) {
-      const idx = levelsSummary ? matchOrder(levelsSummary.levels, o.side, o.shares, o.limitPrice) : -1;
-      const key = idx >= 0 ? `${o.side}-L${idx}` : `${o.side}-S${o.shares}`;
-      workingCounts.set(key, (workingCounts.get(key) ?? 0) + 1);
-    }
-    const duplicateCount = [...workingCounts.values()].filter((n) => n > 1).length;
+    const duplicateCount = duplicateOrderKeys(levelsSummary?.levels ?? [], workingOrders).size;
 
     setAlerts((prev) => ({ ...prev, workingOrders: workingOrders.length > 0 ? !hasWarning : null, duplicateOrders: duplicateCount }));
   // eslint-disable-next-line react-hooks/exhaustive-deps
