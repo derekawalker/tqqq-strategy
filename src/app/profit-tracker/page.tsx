@@ -11,6 +11,9 @@ import { useCardBg } from "@/lib/hooks/useCardBg";
 import { CARD_RADIUS, CARD_LABEL_STYLE } from "@/lib/cardStyles";
 import { computeLevels } from "@/lib/levels";
 import { sellCosts } from "@/lib/lotProfit";
+import { getAccountSeries } from "@/lib/balanceHistory";
+import { monthValue, type MonthValue } from "@/lib/monthValue";
+import { useBalances } from "@/lib/hooks/useBalances";
 import { fmt, weekStart, createMask } from "@/lib/format";
 
 const fmtDate = (iso: string) =>
@@ -109,8 +112,10 @@ interface PeriodSummary {
   intDivTxns: number;
 }
 
-function PeriodCard({ summary, header, privacyMode, color, selected, onClick, minWidth = 130 }: {
+function PeriodCard({ summary, value, header, privacyMode, color, selected, onClick, minWidth = 130 }: {
   summary: PeriodSummary;
+  /** Adds what price did to the account over the period, below what was earned. */
+  value?: MonthValue | null;
   header: React.ReactNode;
   privacyMode: boolean;
   color: string;
@@ -135,7 +140,7 @@ function PeriodCard({ summary, header, privacyMode, color, selected, onClick, mi
         minWidth,
         flexShrink: 0,
         height: "100%",
-        opacity: hasActivity ? 1 : 0.5,
+        opacity: hasActivity || value ? 1 : 0.5,
         background: bg,
         cursor: onClick ? "pointer" : undefined,
         outline: selected ? `2px solid var(--mantine-color-${color}-5)` : undefined,
@@ -165,14 +170,62 @@ function PeriodCard({ summary, header, privacyMode, color, selected, onClick, mi
             <Text span size="xs" c="lime">{mask(fmtMoney(s.interest + s.dividends, true))}</Text>
           </Group>
         )}
+        {value && (
+          <>
+            {hasActivity && <Divider />}
+            {[
+              { label: "Price", amount: value.price },
+              { label: "Account", amount: value.change },
+            ].map(({ label, amount }) => (
+              <Group key={label} justify="space-between" gap={8} wrap="nowrap">
+                <Text span size="xs" c="dimmed">{label}</Text>
+                <Text span size="xs" c={c(amount)}>{mask(fmtMoney(amount, true))}</Text>
+              </Group>
+            ))}
+          </>
+        )}
       </Stack>
     </Paper>
   );
 }
 
+/** One month's change in account value, and what caused it. */
+function MonthValueSummary({ value, privacyMode, color }: { value: MonthValue; privacyMode: boolean; color: string }) {
+  const mask = createMask(privacyMode);
+  const bg = useCardBg(color);
+  const day = (key: string) =>
+    new Date(key + "T00:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const parts = [
+    { label: "Earned", amount: value.earned },
+    { label: "Price change", amount: value.price },
+    ...(value.moved !== 0 ? [{ label: "Moved in or out", amount: value.moved }] : []),
+    { label: "Account value", amount: value.change },
+  ];
+  return (
+    <Paper p="md" radius={CARD_RADIUS} style={{ background: bg }}>
+      <SimpleGrid cols={{ base: 2, sm: parts.length }} spacing="md">
+        {parts.map(({ label, amount }) => (
+          <Box key={label}>
+            <Text size="xs" c="dimmed">{label}</Text>
+            <Text fw={700} c={amount < 0 ? "red" : color} className={outfit.className}>
+              {mask(fmtMoney(amount, true))}
+            </Text>
+          </Box>
+        ))}
+      </SimpleGrid>
+      <Text size="xs" c="dimmed" mt="sm">
+        {mask(fmtMoney(value.from.value))} on {day(value.from.date)} to {mask(fmtMoney(value.to.value))} on {day(value.to.date)}.
+        {" "}Price change is the gain or loss on what you were holding, including open options.
+        {value.partial && ` The app started recording balances on ${day(value.from.date)}.`}
+        {value.movedEstimated && " The amount moved is estimated from a jump in your balance."}
+      </Text>
+    </Paper>
+  );
+}
 
 export default function ProfitPage() {
-  const { filledOrders, filledOptionOrders, expiredOptionOrders, transactions, snapshotLoading, privacyMode, activeAccount, tqqqShares, tqqqAvgPrice, quote } = useApp();
+  const { filledOrders, filledOptionOrders, expiredOptionOrders, transactions, snapshotLoading, privacyMode, activeAccount, tqqqShares, tqqqAvgPrice, quote, balanceHistory } = useApp();
+  const { balance } = useBalances();
   const accountColor = useAccountColor();
   const summaryBg = useCardBg(accountColor);
   const [now] = useState(() => Date.now());
@@ -419,6 +472,27 @@ export default function ProfitPage() {
     return months;
   }, [rows, realizedOptionTrades, transactions]);
 
+  // What each month did to the account's value, from the daily balance snapshots
+  const monthValues = useMemo(() => {
+    const result = new Map<string, MonthValue | null>();
+    if (!activeAccount) return result;
+    const dateKey = (time: string | number) => new Date(time).toLocaleDateString("en-CA");
+    const today = dateKey(now);
+    const series = getAccountSeries(balanceHistory, activeAccount.accountNumber, "all", today);
+    // Today's snapshot is from the first load of the day; the live balance is newer
+    if (balance) series.splice(0, series.length, ...series.filter((p) => p.date !== today), { date: today, value: balance.totalValue });
+
+    const txns = transactions.map((t) => ({ date: dateKey(t.time), amount: t.amount, transfer: t.category === "transfer" }));
+    const income = [
+      ...rows.map((r) => ({ date: r.date, amount: r.profit ?? 0 })),
+      ...realizedOptionTrades.map((o) => ({ date: dateKey(o.time), amount: o.net })),
+      ...txns.filter((t) => !t.transfer),
+    ];
+    const transfers = txns.filter((t) => t.transfer);
+    for (const m of last12Months) result.set(m.monthKey, monthValue(series, m.monthKey, income, transfers));
+    return result;
+  }, [activeAccount, balance, balanceHistory, last12Months, now, realizedOptionTrades, rows, transactions]);
+
   const allTimeData = useMemo(() => {
     const equityTotal = rows.reduce((s, r) => s + (r.profit ?? 0), 0);
     const optionsTotal = realizedOptionTrades.reduce((s, o) => s + o.net, 0);
@@ -457,7 +531,9 @@ export default function ProfitPage() {
     const yearTxns = transactions.filter((t) => new Date(t.time).toLocaleDateString("en-CA").startsWith(yearStr));
     const equityTotal = yearRows.reduce((s, r) => s + (r.profit ?? 0), 0);
     const optionsTotal = yearOptions.reduce((s, o) => s + o.net, 0);
-    const intDivTotal = yearTxns.reduce((s, t) => s + t.amount, 0);
+    // Deposits and withdrawals are in here too, and aren't profit
+    const intDivRows = yearTxns.filter((t) => t.category !== "transfer");
+    const intDivTotal = intDivRows.reduce((s, t) => s + t.amount, 0);
     const yearTotal = equityTotal + optionsTotal + intDivTotal;
 
     const months: { monthKey: string; label: string; equity: number; equityTrades: number; options: number; interest: number; dividends: number }[] = [];
@@ -477,7 +553,7 @@ export default function ProfitPage() {
         dividends: mTxns.filter((t) => t.category === "dividend").reduce((s, t) => s + t.amount, 0),
       });
     }
-    const intDivTxns = yearTxns.length;
+    const intDivTxns = intDivRows.length;
     return {
       year: currentYear, total: yearTotal, months,
       equityTotal, equityTrades: yearRows.length,
@@ -758,6 +834,7 @@ export default function ProfitPage() {
                 <PeriodCard
                   key={month.monthKey}
                   summary={month}
+                  value={monthValues.get(month.monthKey)}
                   header={<Text size="xs" c="dimmed" fw={500} ta="right">{month.label}</Text>}
                   privacyMode={privacyMode}
                   color={accountColor}
@@ -768,6 +845,12 @@ export default function ProfitPage() {
             </Group>
           </ScrollArea>
         );
+      })()}
+
+      {period === "month" && (() => {
+        const effectiveMonth = (selectedMonth && last12Months.some((m) => m.monthKey === selectedMonth)) ? selectedMonth : last12Months[0]?.monthKey ?? null;
+        const value = effectiveMonth ? monthValues.get(effectiveMonth) : null;
+        return value ? <MonthValueSummary value={value} privacyMode={privacyMode} color={accountColor} /> : null;
       })()}
 
       {period === "month" && (() => {
