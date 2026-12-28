@@ -6,7 +6,6 @@ import { useMediaQuery } from "@mantine/hooks";
 import { usePathname } from "next/navigation";
 import AppHeader from "@/components/AppHeader";
 import { PageAlertBanner } from "@/components/PageAlertBanner";
-import { LadderBreakerBanner } from "@/components/LadderBreakerBanner";
 import { DataStatus } from "@/components/DataStatus";
 import SettingsModal from "@/components/SettingsModal";
 import { SideNav, BottomNav } from "@/components/AppNav";
@@ -217,7 +216,6 @@ function AppShellInner({ children }: { children: ReactNode }) {
       <AppShell.Main ref={mainRef} className="app-main" style={{ background: mainBg }}>
         <Box maw={isAccountsPage ? "90%" : 1024} w="100%" mx="auto">
           <DataStatus />
-          <LadderBreakerBanner />
           <PageAlertBanner />
           {children}
         </Box>
