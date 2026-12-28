@@ -31,7 +31,6 @@
     "yahoo-finance2": "^3.13.2"
   },
   "devDependencies": {
-    "@aws-sdk/client-s3": "^3.1073.0",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
