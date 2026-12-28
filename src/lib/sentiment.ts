@@ -11,8 +11,6 @@
  * it carries different (often leading) information from the VIX *level*.
  */
 
-import { sma } from "./strategySignals";
-
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -195,21 +193,21 @@ export function regimeAction(regime: Regime): string {
   return "High volatility expected — expect wide swings. Keep the ladder running unless the fragility banner says pause.";
 }
 
-/**
- * Regime-dependent sell-target percent for the ladder: a looser target in
- * Risk-On (let winners run with the trend) and a tighter one in Neutral/
- * Risk-Off (turn lots over faster for cash before a downtrend resumes,
- * rather than waiting for a bigger bounce that may not come). See
- * ladderSim.ts's `sellPctOverride` — each lot keeps the target it was
- * bought with even if the regime changes before it sells.
- */
-export function regimeSellTargetPct(regime: Regime, riskOnPct = 5, otherPct = 3): number {
-  return regime === "Risk-On" ? riskOnPct : otherPct;
-}
-
 // ---------------------------------------------------------------------------
 // Per-signal scorers (pure)
 // ---------------------------------------------------------------------------
+
+/** Simple moving average. Returns null until `period` values have accumulated. */
+function sma(values: number[], period: number): (number | null)[] {
+  const out: (number | null)[] = new Array(values.length).fill(null);
+  let sum = 0;
+  for (let i = 0; i < values.length; i++) {
+    sum += values[i];
+    if (i >= period) sum -= values[i - period];
+    if (i >= period - 1) out[i] = sum / period;
+  }
+  return out;
+}
 
 function scoreVsMa(close: number, ma: number | null): number {
   if (ma == null) return 0;

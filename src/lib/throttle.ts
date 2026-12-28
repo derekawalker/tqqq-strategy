@@ -84,29 +84,3 @@ export function buyThrottle(points: AnomalyPoint[], p: ThrottleParams = DEFAULT_
   }
   return out;
 }
-
-/** Just the per-day buy rates (for the ladder simulation). */
-export function throttleRates(pts: ThrottlePoint[]): number[] {
-  return pts.map((t) => t.rate);
-}
-
-/** Contiguous spans where the buy rate matched a predicate, for chart shading. */
-export function throttleSpans(
-  points: { date: string }[],
-  rates: number[],
-  pred: (rate: number) => boolean,
-): { x1: string; x2: string }[] {
-  const spans: { x1: string; x2: string }[] = [];
-  let cur: { x1: string; x2: string } | null = null;
-  for (let i = 0; i < points.length; i++) {
-    if (pred(rates[i])) {
-      if (cur) cur.x2 = points[i].date;
-      else cur = { x1: points[i].date, x2: points[i].date };
-    } else if (cur) {
-      spans.push(cur);
-      cur = null;
-    }
-  }
-  if (cur) spans.push(cur);
-  return spans;
-}

@@ -10,7 +10,8 @@ ladder (`src/lib/levels.ts` — buy every 1% down from anchor, sell each lot
 cash-secured puts at ladder buy-levels (`src/app/options/page.tsx`).
 Black-Scholes pricing + greeks live in `src/lib/blackScholes.ts`; the shared
 IV surface (`IV_SCALE`, `ivFor`, `DIV_YIELD`) in `src/lib/volModel.ts`. Regime
-model in `src/lib/sentiment.ts`. Backtest engine in `src/lib/ladderSim.ts`.
+model in `src/lib/sentiment.ts`. (The backtest engine,
+`ladderSim.ts`, was removed December 2026; last present at commit 710d824.)
 
 > **Removed August 2026.** The covered-call ladder and the QQQ tranche hedge
 > (`hedgeTranches`, `putHedge`, `crashStress`, `hedgeBacktest`, `hedgeBudget`,

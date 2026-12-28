@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buyThrottle, throttleRates, throttleSpans, DEFAULT_THROTTLE } from "./throttle";
+import { buyThrottle, DEFAULT_THROTTLE } from "./throttle";
 import type { AnomalyPoint } from "./anomaly";
 
 function pt(date: string, spx: number, fragility: number | null, composite: number | null): AnomalyPoint {
@@ -14,7 +14,7 @@ describe("buyThrottle", () => {
   it("half-throttles in the caution band, pauses above pauseZ", () => {
     const r = buyThrottle([pt("d0", 100, 1.8, -1), pt("d1", 100, 2.7, -1)]);
     expect(r.map((x) => x.mode)).toEqual(["slow", "pause"]);
-    expect(throttleRates(r)).toEqual([0.5, 0]);
+    expect(r.map((t) => t.rate)).toEqual([0.5, 0]);
   });
 
   it("pauses while in deep fear, then redeploys once price turns up", () => {
@@ -43,11 +43,5 @@ describe("buyThrottle", () => {
 
   it("DEFAULT_THROTTLE thresholds", () => {
     expect(DEFAULT_THROTTLE).toMatchObject({ halfZ: 1.5, pauseZ: 2.5 });
-  });
-
-  it("throttleSpans groups pause runs", () => {
-    const pts = [pt("d0", 1, 0, 0), pt("d1", 1, 3, 0), pt("d2", 1, 3, 0), pt("d3", 1, 0, 0)];
-    const rates = throttleRates(buyThrottle(pts));
-    expect(throttleSpans(pts, rates, (x) => x === 0)).toEqual([{ x1: "d1", x2: "d2" }]);
   });
 });

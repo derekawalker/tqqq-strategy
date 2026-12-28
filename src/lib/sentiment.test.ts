@@ -8,7 +8,6 @@ import {
   computeSeries,
   backtestRegimes,
   daysInRegime,
-  regimeSellTargetPct,
   type SeriesInput,
 } from "./sentiment";
 
@@ -109,18 +108,5 @@ describe("daysInRegime", () => {
     const held = daysInRegime(series);
     expect(held).toBeGreaterThan(0);
     expect(held).toBeLessThanOrEqual(30); // crash lasted 30 days
-  });
-});
-
-describe("regimeSellTargetPct", () => {
-  it("uses the looser Risk-On target and the tighter target otherwise", () => {
-    expect(regimeSellTargetPct("Risk-On")).toBe(5);
-    expect(regimeSellTargetPct("Neutral")).toBe(3);
-    expect(regimeSellTargetPct("Risk-Off")).toBe(3);
-  });
-
-  it("respects custom risk-on/other percentages", () => {
-    expect(regimeSellTargetPct("Risk-On", 7, 2)).toBe(7);
-    expect(regimeSellTargetPct("Neutral", 7, 2)).toBe(2);
   });
 });

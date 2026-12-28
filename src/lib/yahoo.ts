@@ -56,24 +56,3 @@ export async function fetchYahooDaily(
   const range = rangeYears === "max" ? "max" : `${rangeYears}y`;
   return fetchYahooChart(symbol, `range=${range}`);
 }
-
-/**
- * Daily bars for an explicit date window via Yahoo's period1/period2 (Unix
- * seconds). Unlike `range=max`, this reliably returns *daily* granularity for
- * historical windows — `range=max` silently downgrades to monthly bars, which
- * is useless for a backtest. `start`/`end` are YYYY-MM-DD (inclusive).
- */
-export async function fetchYahooDailyRange(
-  symbol: string,
-  start: string,
-  end: string,
-): Promise<YahooBar[]> {
-  const period1 = Math.floor(new Date(start + "T00:00:00Z").getTime() / 1000);
-  const period2 = Math.floor(new Date(end + "T23:59:59Z").getTime() / 1000);
-  return fetchYahooChart(symbol, `period1=${period1}&period2=${period2}`);
-}
-
-/** Build a date→close map from Yahoo bars for fast lookup. */
-export function yahooByDate(bars: YahooBar[]): Map<string, number> {
-  return new Map(bars.map((b) => [b.date, b.close]));
-}
