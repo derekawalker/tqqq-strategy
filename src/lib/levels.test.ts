@@ -343,6 +343,13 @@ describe("summarizeLevels ownership", () => {
     expect(summarizeLevels(settings, [fill("SELL", 5, 7), fill("SELL", 6, 6), ...fills])!.currentLevel).toBe(4);
   });
 
+  it("ignores a small top-up whose share count happens to equal a deep level's", () => {
+    const deep = levels[60];
+    const topUp = { side: "BUY" as const, shares: deep.shares, fillPrice: levels[4].buyPrice - 0.3, time: "2026-10-09T14:00:00Z" };
+    const held = [fill("BUY", 4, 5), fill("BUY", 3, 4)];
+    expect(summarizeLevels(settings, [topUp, ...held])!.currentLevel).toBe(4);
+  });
+
   it("handles several sells from one gap up in any order", () => {
     const buys = [fill("BUY", 3, 1), fill("BUY", 2, 1), fill("BUY", 1, 1), fill("BUY", 0, 1)];
     expect(summarizeLevels(settings, [fill("SELL", 3, 2), fill("SELL", 2, 2), ...buys])!.currentLevel).toBe(1);

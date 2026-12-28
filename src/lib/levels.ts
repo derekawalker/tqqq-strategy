@@ -57,16 +57,20 @@ function matchPriceThenShares(levels: Level[], side: "BUY" | "SELL", shares: num
 }
 
 /**
- * Match a working order to its level, or -1. Unlike a fill, an open order says exactly where
- * it will execute, so a share-count match far from its price is a coincidence: accepting it
- * would put a $53 order on a $30 level and drag the "next level" row down with it.
+ * matchPriceThenShares, minus matches far from the price. There, an equal share count is a
+ * coincidence: accepting it would put a $53 trade on a $30 level.
  */
-export function matchOrder(levels: Level[], side: "BUY" | "SELL", shares: number, price: number): number {
+function matchNearby(levels: Level[], side: "BUY" | "SELL", shares: number, price: number): number {
   const idx = matchPriceThenShares(levels, side, shares, price);
   if (idx === -1 || levels.length < 2) return idx;
   const step = levels[0].buyPrice - levels[1].buyPrice;
   const levelPrice = side === "BUY" ? levels[idx].buyPrice : levels[idx].sellPrice;
   return Math.abs(levelPrice - price) <= step * MAX_SHARE_MATCH_STEPS ? idx : -1;
+}
+
+/** Match a working order to its level, or -1. */
+export function matchOrder(levels: Level[], side: "BUY" | "SELL", shares: number, price: number): number {
+  return matchNearby(levels, side, shares, price);
 }
 
 /**
@@ -132,9 +136,10 @@ export interface FillOrder {
  * open) can execute nearer a neighbouring level with the same share count. Price comes
  * before share count (see matchPriceThenShares) so lots bought before a starting-cash change stay on
  * the level they were bought at instead of jumping to a deeper one with that share count.
+ * An off-ladder trade (topping up a few shares, say) matches nothing and moves no level.
  */
 export function matchFill(levels: Level[], o: FillOrder): number {
-  return matchPriceThenShares(levels, o.side, o.shares, o.limitPrice ?? o.fillPrice);
+  return matchNearby(levels, o.side, o.shares, o.limitPrice ?? o.fillPrice);
 }
 
 /**

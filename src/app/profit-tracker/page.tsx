@@ -9,7 +9,8 @@ import { useApp } from "@/lib/context/AppContext";
 import { useAccountColor } from "@/lib/hooks/useAccountColor";
 import { useCardBg } from "@/lib/hooks/useCardBg";
 import { CARD_RADIUS, CARD_LABEL_STYLE } from "@/lib/cardStyles";
-import { computeLevels, matchFill } from "@/lib/levels";
+import { computeLevels } from "@/lib/levels";
+import { sellCosts } from "@/lib/lotProfit";
 import { fmt, weekStart, createMask } from "@/lib/format";
 
 const fmtDate = (iso: string) =>
@@ -309,24 +310,19 @@ export default function ProfitPage() {
     const { levelStartingCash, initialLotPrice, sellPercentage, reductionFactor } = activeAccount?.settings ?? {};
     const sells = filledOrders.filter((o) => o.side === "SELL");
 
-    if (!levelStartingCash || !initialLotPrice || !sellPercentage || !reductionFactor) {
-      return sells
-        .map((o) => ({ orderId: o.orderId, date: new Date(o.time).toLocaleDateString("en-CA"), time: o.time, shares: o.shares, buyPrice: null, sellPrice: o.fillPrice, fees: o.fees, profit: null }))
-        .sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime());
-    }
+    const levels = levelStartingCash && initialLotPrice && sellPercentage && reductionFactor
+      ? computeLevels(levelStartingCash, initialLotPrice, sellPercentage, reductionFactor)
+      : [];
+    const costs = sellCosts(filledOrders, levels);
 
-    const levels = computeLevels(levelStartingCash, initialLotPrice, sellPercentage, reductionFactor);
-
-    // Sells that belong to no level (share count matches nothing — e.g. a manual
-    // bulk sale) are dropped: their "profit" against a guessed level would be
-    // meaningless, so they're excluded from both the table and the totals.
+    // Sells with no known cost (e.g. a manual bulk sale) are dropped: a guessed profit would
+    // be meaningless, so they're excluded from both the table and the totals.
     return sells
       .map((o): ProfitRow | null => {
-        const idx = matchFill(levels, o);
-        if (idx === -1) return null;
-        const level = levels[idx];
-        const profit = (o.fillPrice - level.buyPrice) * o.shares + o.fees;
-        return { orderId: o.orderId, date: new Date(o.time).toLocaleDateString("en-CA"), time: o.time, shares: o.shares, buyPrice: level.buyPrice, sellPrice: o.fillPrice, fees: o.fees, profit };
+        const buyPrice = costs.get(o.orderId);
+        if (buyPrice == null) return null;
+        const profit = (o.fillPrice - buyPrice) * o.shares + o.fees;
+        return { orderId: o.orderId, date: new Date(o.time).toLocaleDateString("en-CA"), time: o.time, shares: o.shares, buyPrice, sellPrice: o.fillPrice, fees: o.fees, profit };
       })
       .filter((r): r is ProfitRow => r !== null)
       .sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime());
