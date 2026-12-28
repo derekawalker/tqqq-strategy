@@ -74,7 +74,7 @@ const PAGE_ALERT_MAP: Record<string, AlertDef[]> = {
     {
       title: "In-the-Money Options",
       triggered: (a) => (a.itmOptions ?? 0) > 0,
-      description: ({ alerts: a }) => `${a.itmOptions} option${a.itmOptions === 1 ? "" : "s"} are currently in the money.`,
+      description: ({ alerts: a }) => `${a.itmOptions} sold option${a.itmOptions === 1 ? " is" : "s are"} currently in the money.`,
     },
   ],
 };

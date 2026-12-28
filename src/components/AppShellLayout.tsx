@@ -90,7 +90,9 @@ function AppShellInner({ children }: { children: ReactNode }) {
       return dte === 0;
     }).length;
 
+    // Only sold options: one you bought being in the money is a gain, not an assignment risk.
     const itm = quote.loading ? null : tqqqOptions.filter((p) => {
+      if (p.shortQty <= 0) return false;
       if (p.putCall === "CALL") return p.strike < quote.price;
       return p.strike > quote.price;
     }).length;

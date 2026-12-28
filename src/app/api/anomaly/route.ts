@@ -106,7 +106,8 @@ export async function GET(request: Request) {
 
       const points = computeAnomaly(alignSeries(series));
       payload = { points, tqqq, asOf: points.at(-1)?.date ?? null, components: TICKERS };
-      setCached(cacheKey, payload);
+      // Don't hold on to a blank reading: the next request should try the sources again.
+      if (points.at(-1)?.fragility != null) setCached(cacheKey, payload);
     }
 
     // Lightweight status for app-wide alerts: today's buy-side posture.

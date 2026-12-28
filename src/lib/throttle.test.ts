@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buyThrottle, DEFAULT_THROTTLE } from "./throttle";
+import { buyThrottle, isUsableStatus, DEFAULT_THROTTLE } from "./throttle";
 import type { AnomalyPoint } from "./anomaly";
 
 function pt(date: string, spx: number, fragility: number | null, composite: number | null): AnomalyPoint {
@@ -43,5 +43,21 @@ describe("buyThrottle", () => {
 
   it("DEFAULT_THROTTLE thresholds", () => {
     expect(DEFAULT_THROTTLE).toMatchObject({ halfZ: 1.5, pauseZ: 2.5 });
+  });
+});
+
+describe("isUsableStatus", () => {
+  const now = Date.parse("2026-12-28T15:00:00Z");
+  const ok = { date: "2026-12-24", mode: "full" as const, rate: 1, fragility: 0.4 };
+
+  it("accepts a reading from before a holiday weekend", () => {
+    expect(isUsableStatus(ok, now)).toBe(true);
+  });
+
+  it("rejects errors, blank readings and stale data", () => {
+    expect(isUsableStatus(null, now)).toBe(false);
+    expect(isUsableStatus({}, now)).toBe(false);
+    expect(isUsableStatus({ ...ok, fragility: null }, now)).toBe(false);
+    expect(isUsableStatus({ ...ok, date: "2026-12-18" }, now)).toBe(false);
   });
 });

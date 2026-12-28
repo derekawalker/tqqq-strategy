@@ -3,34 +3,37 @@
 import { useEffect, useState } from "react";
 import { Alert, Text } from "@mantine/core";
 import { IconAlertTriangle, IconArrowDown, IconArrowUp } from "@tabler/icons-react";
-import type { ThrottleMode } from "@/lib/throttle";
-
-interface LadderStatus {
-  date: string | null;
-  mode: ThrottleMode;
-  rate: number;
-  fragility: number | null;
-}
+import { useApp } from "@/lib/context/AppContext";
+import { isUsableStatus, type LadderStatus, type ThrottleMode } from "@/lib/throttle";
 
 /**
  * App-wide alert for today's buy-side posture when it isn't "full" — i.e. slow,
- * pause, or a bottom redeploy. Mounted in the shell so it shows on every page,
+ * pause, or a bottom redeploy — or when there's no current reading, since showing
+ * nothing means "buy normally". Refresh retries. Mounted in the shell so it shows on every page,
  * not just /anomaly. Reads the cached lightweight status endpoint, so it's cheap.
  */
 export function LadderBreakerBanner() {
-  const [status, setStatus] = useState<LadderStatus | null>(null);
+  const [status, setStatus] = useState<LadderStatus | "unavailable" | null>(null);
+  const { refreshTick } = useApp();
 
   useEffect(() => {
     let cancelled = false;
     fetch("/api/anomaly?status=1")
       .then((r) => r.json())
-      .then((d) => !cancelled && !d.error && setStatus(d))
-      .catch(() => {});
+      .catch(() => null)
+      .then((d) => !cancelled && setStatus(isUsableStatus(d) ? d : "unavailable"));
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [refreshTick]);
 
+  if (status === "unavailable") {
+    return (
+      <Alert color="orange" variant="light" icon={<IconAlertTriangle size={16} />} mb="md" title="Buy signal unavailable">
+        The fragility reading couldn&apos;t be loaded or is out of date, so this isn&apos;t an all-clear. Refresh to try again.
+      </Alert>
+    );
+  }
   if (!status || status.mode === "full") return null;
 
   const frag = status.fragility?.toFixed(1) ?? "—";

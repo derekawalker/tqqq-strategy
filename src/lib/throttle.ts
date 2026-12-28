@@ -84,3 +84,23 @@ export function buyThrottle(points: AnomalyPoint[], p: ThrottleParams = DEFAULT_
   }
   return out;
 }
+
+/** What /api/anomaly?status=1 returns: today's posture and the reading behind it. */
+export interface LadderStatus {
+  date: string | null;
+  mode: ThrottleMode;
+  rate: number;
+  fragility: number | null;
+}
+
+/** Longest normal gap between a daily reading and now: a holiday weekend, plus a day of slack. */
+const MAX_READING_AGE_DAYS = 5;
+
+/**
+ * Whether a status response is a real, current reading. A missing fragility also comes through as
+ * mode "full", so without this check no data would look the same as "all clear".
+ */
+export function isUsableStatus(s: Partial<LadderStatus> | null, now = Date.now()): s is LadderStatus {
+  if (!s?.mode || !s.date || s.fragility == null) return false;
+  return now - Date.parse(s.date) <= (MAX_READING_AGE_DAYS + 1) * 86_400_000;
+}
