@@ -6,7 +6,7 @@ import { IconCheck, IconPlayerPlayFilled } from "@tabler/icons-react";
 import { useMediaQuery } from "@mantine/hooks";
 import { useApp } from "@/lib/context/AppContext";
 import { useLevels } from "@/lib/hooks/useLevels";
-import { levelForPrice } from "@/lib/levels";
+import { cumulativeShares, levelForPrice } from "@/lib/levels";
 import { useBalances } from "@/lib/hooks/useBalances";
 import { fmt, createMask } from "@/lib/format";
 import { useAccountColor } from "@/lib/hooks/useAccountColor";
@@ -99,6 +99,7 @@ export default function LevelsPage() {
         )
       : null;
 
+  const sharesThrough = cumulativeShares(levels);
   const totalShares = ownedLevels.reduce((sum, l) => sum + l.shares, 0);
   const totalCost = ownedLevels.reduce((sum, l) => sum + l.cost, 0);
   const totalGainLoss = ownedLevels.reduce(
@@ -180,6 +181,7 @@ export default function LevelsPage() {
                 {ownedLevels.length > 0 ? mask(fmt(totalShares, 0)) : "—"}
               </Text>
             </Table.Th>
+            <Table.Th>Total Shares</Table.Th>
             {!isMobile && (
               <Table.Th>
                 Cost
@@ -228,7 +230,7 @@ export default function LevelsPage() {
                     color={accountColor}
                     paddingTop={6}
                     paddingBottom={0}
-                    cols={isMobile ? 5 : 7}
+                    cols={isMobile ? 6 : 8}
                   />
                 )}
                 <Table.Tr
@@ -267,6 +269,7 @@ export default function LevelsPage() {
                   <Table.Td>{mask(`$${fmt(buyPrice)}`)}</Table.Td>
                   <Table.Td>{mask(`$${fmt(sellPrice)}`)}</Table.Td>
                   <Table.Td>{mask(fmt(shares, 0))}</Table.Td>
+                  <Table.Td c="dimmed">{mask(fmt(sharesThrough[n], 0))}</Table.Td>
                   {!isMobile && <Table.Td>{mask(`$${fmt(cost)}`)}</Table.Td>}
                   {!isMobile && (
                     <Table.Td>
@@ -284,7 +287,7 @@ export default function LevelsPage() {
                     color={accountColor}
                     paddingTop={0}
                     paddingBottom={6}
-                    cols={isMobile ? 5 : 7}
+                    cols={isMobile ? 6 : 8}
                   />
                 )}
               </Fragment>

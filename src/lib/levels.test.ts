@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { computeLevels, computeNextGridLevel0, matchLevel, matchOrder, matchFill, computeCurrentLevel, countOrdersByLevel, levelForPrice } from "./levels";
+import { computeLevels, computeNextGridLevel0, matchLevel, matchOrder, matchFill, computeCurrentLevel, countOrdersByLevel, levelForPrice, levelOfFill, cumulativeShares } from "./levels";
 
 // ── computeLevels ─────────────────────────────────────────────────────────────
 
@@ -296,5 +296,26 @@ describe("computeNextGridLevel0", () => {
   it("returns null without cash or levels", () => {
     expect(computeNextGridLevel0(levels, 0, 1.64, 0.95)).toBeNull();
     expect(computeNextGridLevel0([], 200000, 1.64, 0.95)).toBeNull();
+  });
+});
+
+describe("levelOfFill and cumulativeShares", () => {
+  const levels = computeLevels(100000, 50, 1.64, 0.95);
+  const fill = { side: "BUY" as const, shares: levels[3].shares, fillPrice: levels[3].buyPrice, time: "2026-10-05T14:00:00Z" };
+
+  it("names the level a fill belongs to", () => {
+    expect(levelOfFill(levels, null, fill)).toBe(3);
+    expect(levelOfFill(levels, new Date("2026-10-01"), fill)).toBe(3);
+  });
+
+  it("gives no level to fills from before the reset or that match nothing", () => {
+    expect(levelOfFill(levels, new Date("2026-11-01"), fill)).toBeNull();
+    expect(levelOfFill(levels, null, { ...fill, shares: 99999, fillPrice: 12.345 })).toBeNull();
+  });
+
+  it("adds shares up from level 0", () => {
+    const total = cumulativeShares(levels);
+    expect(total[0]).toBe(levels[0].shares);
+    expect(total[2]).toBe(levels[0].shares + levels[1].shares + levels[2].shares);
   });
 });

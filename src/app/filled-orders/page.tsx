@@ -25,6 +25,8 @@ import {
 import { useMantineTheme } from "@mantine/core";
 import { useApp } from "@/lib/context/AppContext";
 import { useAccountColor } from "@/lib/hooks/useAccountColor";
+import { useLevels } from "@/lib/hooks/useLevels";
+import { levelOfFill } from "@/lib/levels";
 import { useCardBg } from "@/lib/hooks/useCardBg";
 import { CARD_RADIUS } from "@/lib/cardStyles";
 import type { FilledOrder } from "@/lib/schwab/parse";
@@ -151,7 +153,9 @@ function DayChart({ dayOrders, color }: { dayOrders: FilledOrder[]; color: strin
 }
 
 export default function FilledOrdersPage() {
-  const { filledOrders, snapshotLoading: loading } = useApp();
+  const { filledOrders, activeAccount, snapshotLoading: loading } = useApp();
+  const levels = useLevels()?.levels;
+  const resetDate = activeAccount?.settings.levelResetDate ?? null;
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
 
   const availableDates = useMemo(() => {
@@ -206,7 +210,7 @@ export default function FilledOrdersPage() {
         <Table>
           <Table.Thead>
             <Table.Tr>
-              {["Time", "Side", "Shares", "Fill Price", "Total"].map((col) => (
+              {["Time", "Side", "Shares", "Level", "Fill Price", "Total"].map((col) => (
                 <Table.Th key={col}><Skeleton height={11} width={col.length * 6.5} radius="sm" /></Table.Th>
               ))}
             </Table.Tr>
@@ -217,6 +221,7 @@ export default function FilledOrdersPage() {
                 <Table.Td><Skeleton height={13} width={52} radius="sm" /></Table.Td>
                 <Table.Td><Skeleton height={20} width={38} radius="xl" /></Table.Td>
                 <Table.Td><Skeleton height={13} width={38 + (i % 2) * 12} radius="sm" /></Table.Td>
+                <Table.Td><Skeleton height={13} width={20} radius="sm" /></Table.Td>
                 <Table.Td><Skeleton height={13} width={55} radius="sm" /></Table.Td>
                 <Table.Td className="hide-mobile"><Skeleton height={13} width={65} radius="sm" /></Table.Td>
               </Table.Tr>
@@ -232,6 +237,7 @@ export default function FilledOrdersPage() {
               <Table.Th>Time</Table.Th>
               <Table.Th>Side</Table.Th>
               <Table.Th ta="right">Shares</Table.Th>
+              <Table.Th ta="right">Level</Table.Th>
               <Table.Th ta="right">Fill Price</Table.Th>
               <Table.Th ta="right" className="hide-mobile">Total</Table.Th>
             </Table.Tr>
@@ -246,6 +252,7 @@ export default function FilledOrdersPage() {
                   </Badge>
                 </Table.Td>
                 <Table.Td ta="right">{order.shares}</Table.Td>
+                <Table.Td ta="right" c="dimmed">{(levels && levelOfFill(levels, resetDate, order)) ?? "—"}</Table.Td>
                 <Table.Td ta="right">${fmt(order.fillPrice)}</Table.Td>
                 <Table.Td ta="right" className="hide-mobile">${fmt(order.total)}</Table.Td>
               </Table.Tr>

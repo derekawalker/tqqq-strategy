@@ -221,6 +221,19 @@ export function summarizeLevels(
   return { levels, currentLevel, ownedLevels };
 }
 
+/** The level a fill belongs to, or null if none matches or it predates the current grid. */
+export function levelOfFill(levels: Level[], resetDate: Date | null, fill: FillOrder & { time: string }): number | null {
+  if (resetDate && new Date(fill.time) < resetDate) return null;
+  const idx = matchFill(levels, fill);
+  return idx === -1 ? null : levels[idx].n;
+}
+
+/** Shares held if every level down to each one is owned, by level index. */
+export function cumulativeShares(levels: Level[]): number[] {
+  let total = 0;
+  return levels.map((l) => (total += l.shares));
+}
+
 /** Cost of the levels waiting on an open buy order: each unowned level once, even with duplicates. */
 export function pendingBuyCost(
   { levels, ownedLevels }: LevelsSummary,
